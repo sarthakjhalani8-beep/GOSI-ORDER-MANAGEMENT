@@ -1,0 +1,6 @@
+{
+  "name": "Gosi Jewels Order System",
+  "description": "10-step jewelry order management, manufacturer assignment, QC, stock distribution, and delivery tracking system for Gosi Jewels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

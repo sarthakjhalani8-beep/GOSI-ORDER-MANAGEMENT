@@ -1,0 +1,211 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public workspace identity record for an authenticated user without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "salesman"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner-only PII profile storing verified user email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "WipUploadBatch": {
+      "title": "WipUploadBatch",
+      "description": "Audit record of a confirmed Vendor WIP PDF stage update synced to cloud.",
+      "type": "object",
+      "properties": {
+        "batchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "totalPages": {
+          "type": "integer"
+        },
+        "totalPdfRows": {
+          "type": "integer"
+        },
+        "totalPdfQty": {
+          "type": "integer"
+        },
+        "matchedSentWosCount": {
+          "type": "integer"
+        },
+        "updatedWoNumbers": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "batchId",
+        "ownerId",
+        "fileName",
+        "totalPages",
+        "totalPdfRows",
+        "totalPdfQty",
+        "matchedSentWosCount",
+        "updatedWoNumbers",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderRecord": {
+      "title": "OrderRecord",
+      "description": "Customer order record tracking order date received in system, delivery target, client details, and item counts.",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientId": {
+          "type": "integer"
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "clientPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "orderDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "deliveryDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "totalOrdered": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Open", "Completed", "Cancelled"]
+        },
+        "takenBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "ownerId",
+        "clientId",
+        "clientName",
+        "clientPhone",
+        "orderDate",
+        "deliveryDate",
+        "notes",
+        "totalOrdered",
+        "status",
+        "takenBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public user profile document keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Isolated owner-only PII subdocument."
+    },
+    "/wipBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/WipUploadBatch" },
+      "description": "Vendor WIP PDF batch confirmations owned by the uploading authenticated user."
+    },
+    "/orders/{orderNumber}": {
+      "schema": { "$ref": "#/entities/OrderRecord" },
+      "description": "Customer order records tracking date received, delivery target, client details, and line totals."
+    }
+  }
+}
