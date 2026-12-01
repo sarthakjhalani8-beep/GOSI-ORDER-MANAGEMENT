@@ -431,42 +431,112 @@ export function generateManufacturerLedgerPdf(manufacturerName: string, dateRang
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   doc.setFontSize(18);
   doc.setTextColor(17, 24, 39);
-  doc.text('Gosi Jewels — Manufacturer Ledger', 40, 42);
+  doc.text('Gosi Jewels — Manufacturer Order Ledger', 40, 42);
   doc.setFontSize(10);
   doc.setTextColor(107, 114, 128);
-  doc.text(`Manufacturer: ${manufacturerName} | Date Range: ${dateRange}`, 40, 58);
-
-  const head = [['WO No', 'Date Given', 'Design Code', 'Category', 'Finish', 'Size', 'KT', 'Ordered', 'In WIP', 'Received']];
-  const body = rows.map((r) => [
-    r.wo_number,
-    r.sent_date || '-',
-    r.design_code,
-    r.category,
-    r.finish,
-    r.size,
-    r.karat || '-',
-    String(r.qty_to_vendor),
-    String(r.qty_wip),
-    String(r.qty_accepted),
-  ]);
-
+  const woCount = new Set(rows.map((r) => r.wo_number)).size;
   const totalOrdered = rows.reduce((a, b) => a + (b.qty_to_vendor || 0), 0);
   const totalWip = rows.reduce((a, b) => a + (b.qty_wip || 0), 0);
   const totalReceived = rows.reduce((a, b) => a + (b.qty_accepted || 0), 0);
+  const totalPending = rows.reduce((a, b) => a + (b.qty_pending ?? Math.max(0, (b.qty_to_vendor || 0) - (b.qty_accepted || 0))), 0);
 
-  body.push(['Total', '', '', '', '', '', '', String(totalOrdered), String(totalWip), String(totalReceived)]);
+  doc.text(`Vendor: ${manufacturerName} | Period: ${dateRange} | WOs: ${woCount} | Ordered: ${totalOrdered} | WIP: ${totalWip} | Received: ${totalReceived} | Pending: ${totalPending}`, 40, 58);
+
+  // Section 1: Consolidated by SKU
+  doc.setFontSize(12);
+  doc.setTextColor(17, 24, 39);
+  doc.text('1. Consolidated Summary (Grouped by SKU)', 40, 82);
+
+  const skuMap = new Map<string, { design_code: string; design_name: string; sku: string; category: string; finish: string; size: string; karat: string; ordered: number; wip: number; received: number; pending: number; wos: Set<string> }>();
+  for (const r of rows) {
+    const key = r.sku || `${r.design_code}-${r.finish}-${r.size}`;
+    let entry = skuMap.get(key);
+    if (!entry) {
+      entry = {
+        design_code: r.design_code,
+        design_name: r.design_name,
+        sku: r.sku,
+        category: r.category,
+        finish: r.finish,
+        size: r.size,
+        karat: r.karat || '-',
+        ordered: 0,
+        wip: 0,
+        received: 0,
+        pending: 0,
+        wos: new Set<string>(),
+      };
+      skuMap.set(key, entry);
+    }
+    entry.ordered += r.qty_to_vendor || 0;
+    entry.wip += r.qty_wip || 0;
+    entry.received += r.qty_accepted || 0;
+    entry.pending += r.qty_pending ?? Math.max(0, (r.qty_to_vendor || 0) - (r.qty_accepted || 0));
+    entry.wos.add(r.wo_number);
+  }
+
+  const consHead = [['Design / SKU', 'Category', 'Specs', 'WOs', 'Ordered', 'In WIP', 'Received', 'Pending']];
+  const consBody = Array.from(skuMap.values()).map((c) => [
+    `${c.design_code} (${c.sku})`,
+    c.category,
+    `${c.size} · ${c.finish}${c.karat && c.karat !== '-' ? ` · ${c.karat}` : ''}`,
+    String(c.wos.size),
+    String(c.ordered),
+    String(c.wip),
+    String(c.received),
+    String(c.pending),
+  ]);
+  consBody.push(['Total Consolidated', '', '', String(woCount), String(totalOrdered), String(totalWip), String(totalReceived), String(totalPending)]);
 
   autoTable(doc, {
-    startY: 76,
+    startY: 90,
+    head: consHead,
+    body: consBody,
+    theme: 'grid',
+    styles: { fontSize: 8.5, cellPadding: 4.5 },
+    headStyles: { fillColor: [31, 41, 55], textColor: 255 },
+    columnStyles: {
+      3: { halign: 'right' },
+      4: { halign: 'right', fontStyle: 'bold' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  // Section 2: Individual Work Order Lines
+  const nextY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 240) + 24;
+  doc.setFontSize(12);
+  doc.setTextColor(17, 24, 39);
+  doc.text('2. Individual Work Orders Breakdown', 40, nextY);
+
+  const head = [['WO No', 'Date Given', 'Design Code', 'Specs', 'Status', 'Ordered', 'In WIP', 'Received', 'Pending']];
+  const body = rows.map((r) => [
+    r.wo_number,
+    r.effective_date || r.sent_date || '-',
+    `${r.design_code} (${r.sku})`,
+    `${r.size} · ${r.finish}`,
+    r.wo_status,
+    String(r.qty_to_vendor || 0),
+    String(r.qty_wip || 0),
+    String(r.qty_accepted || 0),
+    String(r.qty_pending ?? Math.max(0, (r.qty_to_vendor || 0) - (r.qty_accepted || 0))),
+  ]);
+
+  body.push(['Total', '', '', '', '', String(totalOrdered), String(totalWip), String(totalReceived), String(totalPending)]);
+
+  autoTable(doc, {
+    startY: nextY + 8,
     head,
     body,
     theme: 'grid',
-    styles: { fontSize: 9, cellPadding: 5 },
+    styles: { fontSize: 8, cellPadding: 4 },
     headStyles: { fillColor: [31, 41, 55], textColor: 255 },
     columnStyles: {
-      7: { halign: 'right', fontStyle: 'bold' },
+      5: { halign: 'right', fontStyle: 'bold' },
+      6: { halign: 'right' },
+      7: { halign: 'right' },
       8: { halign: 'right', fontStyle: 'bold' },
-      9: { halign: 'right', fontStyle: 'bold' },
     },
   });
 

@@ -29,7 +29,7 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     headers.set('Authorization', `Bearer ${authToken}`);
   }
 
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { ...options, cache: 'no-store', headers });
   const text = await res.text();
   let data: unknown = {};
   try {
@@ -42,6 +42,18 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     const errMsg = (data as { error?: string })?.error || `Request failed (${res.status})`;
     throw new Error(errMsg);
   }
+
+  const method = (options.method || 'GET').toUpperCase();
+  if (
+    typeof window !== 'undefined' &&
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) &&
+    !url.startsWith('/api/auth/') &&
+    !url.startsWith('/api/sync/') &&
+    !url.includes('/preview')
+  ) {
+    window.dispatchEvent(new CustomEvent('gosi:data-mutated', { detail: { url, method } }));
+  }
+
   return data as T;
 }
 
@@ -51,7 +63,7 @@ export async function downloadAuthFile(url: string, filename: string) {
   if (authToken) {
     headers.set('Authorization', `Bearer ${authToken}`);
   }
-  const res = await fetch(url, { headers });
+  const res = await fetch(url, { cache: 'no-store', headers });
   if (!res.ok) {
     const msg = await res.text();
     throw new Error(msg || 'Download failed');

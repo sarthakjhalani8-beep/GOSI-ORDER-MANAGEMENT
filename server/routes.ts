@@ -17,9 +17,13 @@ import {
 import {
   DEFAULT_PERMISSIONS,
   buildSku,
+  checkpointAndSnapshot,
   db,
+  exportWorkspaceSnapshot,
   getSetting,
+  getWorkspaceCounts,
   hashPassword,
+  hydrateDatabaseFromSnapshot,
   logActivity,
   performDailyBackupSnapshot,
   runInTransaction,
@@ -64,6 +68,46 @@ function nextSequenceNumber(table: 'orders' | 'work_orders', column: string, pre
 
 export function createApiRouter() {
   const router = express.Router();
+
+  // Persist WAL and JSON snapshot automatically after every mutating request
+  router.use((req, res, next) => {
+    if (
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+      !req.path.startsWith('/auth/') &&
+      !req.path.startsWith('/sync/')
+    ) {
+      res.on('finish', () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          checkpointAndSnapshot();
+        }
+      });
+    }
+    next();
+  });
+
+  // ---------------- SYNC & PERSISTENCE ----------------
+  router.get('/sync/export', requireAuth, (_req, res) => {
+    const state = exportWorkspaceSnapshot();
+    res.json({
+      ...state,
+      counts: getWorkspaceCounts(),
+    });
+  });
+
+  router.post('/sync/hydrate', requireAuth, (req, res) => {
+    try {
+      const { state, mode } = req.body || {};
+      const result = hydrateDatabaseFromSnapshot(state, {
+        mode: mode === 'merge' ? 'merge' : 'if_empty',
+      });
+      if (result.hydrated) {
+        checkpointAndSnapshot();
+      }
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      sendError(res, 400, err instanceof Error ? err.message : 'Failed to hydrate workspace data.');
+    }
+  });
 
   // ---------------- AUTH ----------------
   router.get('/auth/status', (_req, res) => {
@@ -112,6 +156,8 @@ export function createApiRouter() {
   router.get('/dashboard', requireAuth, (req: AuthenticatedRequest, res) => {
     const today = todayIso();
     const showWeight = canViewWeight(req);
+    const category = String(req.query.category || 'all');
+    const catParams = category !== 'all' ? [category] : [];
 
     const todayOrders = (db.prepare('SELECT COUNT(*) as cnt FROM orders WHERE order_date = ? AND status != ?').get(today, 'Cancelled') as { cnt: number }).cnt;
     const lateOrders = (
@@ -134,12 +180,15 @@ export function createApiRouter() {
 
     const woPendingRow = db
       .prepare(
-        `SELECT COALESCE(SUM(MAX(0, wol.qty_to_vendor - wol.qty_accepted - wol.qty_short_closed)), 0) as pending
+        `SELECT COALESCE(SUM(MAX(0, wol.qty_to_vendor - wol.qty_accepted - wol.qty_short_closed)), 0) as pending,
+                COALESCE(SUM(wol.qty_wip), 0) as wip
          FROM work_order_lines wol
          JOIN work_orders wo ON wo.id = wol.wo_id
-         WHERE wo.status NOT IN ('Completed', 'Cancelled')`
+         JOIN variations v ON v.id = wol.variation_id
+         JOIN designs d ON d.id = v.design_id
+         WHERE wo.status NOT IN ('Completed', 'Cancelled') ${catParams.length ? 'AND d.category = ?' : ''}`
       )
-      .get() as { pending: number };
+      .get(...catParams) as { pending: number; wip: number };
 
     const attention: Array<{
       type: string;
@@ -288,8 +337,8 @@ export function createApiRouter() {
     res.json({
       cards: {
         todayOrders,
-        lateOrders,
-        stockAvailable: stockAvailRow.avail,
+        totalPending: orderLineAgg.unassigned + woPendingRow.pending,
+        totalWip: woPendingRow.wip,
         ...(showWeight ? { unassignedWeight } : {}),
       },
       materialBreakdown: [
@@ -1064,6 +1113,50 @@ export function createApiRouter() {
     res.json({ id: Number(r.lastInsertRowid), name: n, phone: p });
   });
 
+  router.put('/clients/:id', requirePermission('create_edit_unassigned_order'), (req: AuthenticatedRequest, res) => {
+    const clientId = Number(req.params.id);
+    const existing = db.prepare('SELECT id, name, phone FROM clients WHERE id = ?').get(clientId) as
+      | { id: number; name: string; phone: string }
+      | undefined;
+    if (!existing) {
+      sendError(res, 404, 'Client not found.');
+      return;
+    }
+    const n = String(req.body?.name ?? existing.name).trim();
+    const p = String(req.body?.phone ?? existing.phone).trim();
+    if (!n || !p) {
+      sendError(res, 400, 'Client name and phone are required.');
+      return;
+    }
+    db.prepare('UPDATE clients SET name = ?, phone = ? WHERE id = ?').run(n, p, clientId);
+    logActivity(req.user!.username, req.user!.role, 'Client Updated', 'Client', n, `Updated client ${existing.name} -> ${n} (${p}).`);
+    res.json({ id: clientId, name: n, phone: p });
+  });
+
+  router.delete('/clients/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const allowed = req.user!.role === 'admin' || Boolean(req.permissions?.create_edit_unassigned_order);
+    if (!allowed) {
+      sendError(res, 403, 'You do not have permission to delete clients.');
+      return;
+    }
+    const clientId = Number(req.params.id);
+    const existing = db.prepare('SELECT id, name FROM clients WHERE id = ?').get(clientId) as
+      | { id: number; name: string }
+      | undefined;
+    if (!existing) {
+      sendError(res, 404, 'Client not found.');
+      return;
+    }
+    const ordCount = (db.prepare('SELECT COUNT(*) as cnt FROM orders WHERE client_id = ?').get(clientId) as { cnt: number }).cnt;
+    if (ordCount > 0) {
+      sendError(res, 400, `Cannot delete ${existing.name} because they have ${ordCount} existing order(s). Delete those orders first.`);
+      return;
+    }
+    db.prepare('DELETE FROM clients WHERE id = ?').run(clientId);
+    logActivity(req.user!.username, req.user!.role, 'Client Deleted', 'Client', existing.name, `Deleted client ${existing.name}.`);
+    res.json({ ok: true });
+  });
+
   router.get('/clients/:id/unassigned-order', requireAuth, (req, res) => {
     const clientId = Number(req.params.id);
     const existing = db
@@ -1339,14 +1432,24 @@ export function createApiRouter() {
     }
   });
 
-  router.put('/orders/:id', requirePermission('create_edit_unassigned_order'), (req: AuthenticatedRequest, res) => {
+  router.put('/orders/:id', requireAuth, (req: AuthenticatedRequest, res) => {
     try {
       const orderId = Number(req.params.id);
+      const isAdminUser = req.user!.role === 'admin';
+      if (!isAdminUser && !req.permissions?.create_edit_unassigned_order) {
+        sendError(res, 403, 'You do not have permission to edit orders.');
+        return;
+      }
+
       const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as
-        | { id: number; order_number: string; status: string }
+        | { id: number; order_number: string; client_id: number; status: string }
         | undefined;
-      if (!order || order.status !== 'Open') {
-        sendError(res, 400, 'Order not found or not open.');
+      if (!order || order.status === 'Cancelled') {
+        sendError(res, 400, 'Order not found or cancelled.');
+        return;
+      }
+      if (order.status === 'Completed' && !isAdminUser) {
+        sendError(res, 400, 'Only Admin can modify a completed order.');
         return;
       }
 
@@ -1354,34 +1457,197 @@ export function createApiRouter() {
         .prepare('SELECT COALESCE(SUM(qty_in_wo + qty_ready + qty_delivered), 0) as locked FROM order_lines WHERE order_id = ?')
         .get(orderId) as { locked: number };
 
-      if (req.user!.role !== 'admin' && assignedCheck.locked > 0) {
+      if (!isAdminUser && assignedCheck.locked > 0) {
         sendError(res, 403, 'This order is already assigned to a manufacturer. Only Head Office (Admin) can edit it.');
         return;
       }
 
-      const { orderDate, deliveryDate, notes, items } = req.body || {};
+      const { clientId, orderDate, deliveryDate, notes, items } = req.body || {};
       runInTransaction(() => {
-        db.prepare('UPDATE orders SET order_date = COALESCE(?, order_date), delivery_date = COALESCE(?, delivery_date), notes = ? WHERE id = ?').run(
+        let nextClientId = order.client_id;
+        if (clientId && Number(clientId) !== order.client_id) {
+          if (assignedCheck.locked > 0 && !isAdminUser) {
+            throw new Error('Cannot change client on an assigned order.');
+          }
+          const cExists = db.prepare('SELECT id FROM clients WHERE id = ?').get(Number(clientId));
+          if (!cExists) throw new Error('Selected client not found.');
+          nextClientId = Number(clientId);
+        }
+
+        db.prepare(
+          'UPDATE orders SET client_id = ?, order_date = COALESCE(?, order_date), delivery_date = COALESCE(?, delivery_date), notes = ? WHERE id = ?'
+        ).run(
+          nextClientId,
           orderDate ? String(orderDate) : null,
           deliveryDate ? String(deliveryDate) : null,
-          String(notes || '').trim(),
+          String(notes ?? '').trim(),
           orderId
         );
-        if (Array.isArray(items) && assignedCheck.locked === 0) {
-          db.prepare('DELETE FROM order_lines WHERE order_id = ?').run(orderId);
-          const now = new Date().toISOString();
-          const ins = db.prepare('INSERT INTO order_lines (order_id, variation_id, qty_ordered, created_at) VALUES (?, ?, ?, ?)');
-          for (const it of items) {
-            const q = Math.max(1, Math.floor(Number(it.qty) || 0));
-            ins.run(orderId, Number(it.variationId), q, now);
+
+        if (Array.isArray(items)) {
+          if (items.length === 0) {
+            throw new Error('Order must contain at least one item.');
           }
+          const now = new Date().toISOString();
+
+          if (assignedCheck.locked === 0) {
+            db.prepare('DELETE FROM order_lines WHERE order_id = ?').run(orderId);
+            const ins = db.prepare('INSERT INTO order_lines (order_id, variation_id, qty_ordered, created_at) VALUES (?, ?, ?, ?)');
+            for (const it of items) {
+              const q = Math.max(1, Math.floor(Number(it.qty) || 0));
+              ins.run(orderId, Number(it.variationId), q, now);
+            }
+          } else {
+            // Admin editing an order with some lines already assigned/ready/delivered
+            const existingLines = db
+              .prepare(
+                `SELECT ol.id, ol.variation_id, ol.qty_in_wo, ol.qty_ready, ol.qty_delivered, ol.qty_short_closed, v.sku
+                 FROM order_lines ol JOIN variations v ON v.id = ol.variation_id
+                 WHERE ol.order_id = ?`
+              )
+              .all(orderId) as Array<{
+              id: number;
+              variation_id: number;
+              qty_in_wo: number;
+              qty_ready: number;
+              qty_delivered: number;
+              qty_short_closed: number;
+              sku: string;
+            }>;
+
+            const existingByVar = new Map(existingLines.map((l) => [l.variation_id, l]));
+            const incomingByVar = new Map<number, number>();
+            for (const it of items) {
+              const varId = Number(it.variationId);
+              const qty = Math.max(1, Math.floor(Number(it.qty) || 0));
+              incomingByVar.set(varId, (incomingByVar.get(varId) || 0) + qty);
+            }
+
+            for (const ex of existingLines) {
+              const locked = ex.qty_in_wo + ex.qty_ready + ex.qty_delivered + ex.qty_short_closed;
+              const nextQty = incomingByVar.get(ex.variation_id);
+              if (nextQty === undefined) {
+                if (locked > 0) {
+                  throw new Error(`Cannot remove ${ex.sku} because ${locked} pcs are already assigned, ready, or delivered.`);
+                }
+                db.prepare('DELETE FROM order_lines WHERE id = ?').run(ex.id);
+              } else {
+                if (nextQty < locked) {
+                  throw new Error(`Cannot reduce ${ex.sku} below ${locked} pcs (already assigned/ready/delivered).`);
+                }
+                db.prepare('UPDATE order_lines SET qty_ordered = ? WHERE id = ?').run(nextQty, ex.id);
+              }
+            }
+
+            const ins = db.prepare('INSERT INTO order_lines (order_id, variation_id, qty_ordered, created_at) VALUES (?, ?, ?, ?)');
+            for (const [varId, qty] of incomingByVar.entries()) {
+              if (!existingByVar.has(varId)) {
+                ins.run(orderId, varId, qty, now);
+              }
+            }
+          }
+
+          const rem = (
+            db
+              .prepare(
+                'SELECT COALESCE(SUM(MAX(0, qty_ordered - qty_delivered - qty_short_closed)), 0) as r FROM order_lines WHERE order_id = ?'
+              )
+              .get(orderId) as { r: number }
+          ).r;
+          db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(rem === 0 ? 'Completed' : 'Open', orderId);
         }
+
         logActivity(req.user!.username, req.user!.role, 'Order Updated', 'Order', order.order_number, `Updated ${order.order_number}.`);
       });
 
       res.json({ ok: true });
     } catch (err) {
       sendError(res, 400, err instanceof Error ? err.message : 'Failed to update order');
+    }
+  });
+
+  router.delete('/orders/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const isAdminUser = req.user!.role === 'admin';
+      const allowed =
+        isAdminUser ||
+        Boolean(req.permissions?.create_edit_unassigned_order) ||
+        Boolean(req.permissions?.cancel_short_close_order);
+      if (!allowed) {
+        sendError(res, 403, 'You do not have permission to delete orders.');
+        return;
+      }
+
+      const orderId = Number(req.params.id);
+      const deleted = runInTransaction(() => {
+        const order = db.prepare('SELECT id, order_number, status FROM orders WHERE id = ?').get(orderId) as
+          | { id: number; order_number: string; status: string }
+          | undefined;
+        if (!order) {
+          const err = new Error('Order not found.');
+          (err as Error & { statusCode?: number }).statusCode = 404;
+          throw err;
+        }
+
+        const lines = db
+          .prepare('SELECT id, variation_id, qty_in_wo, qty_ready, qty_delivered FROM order_lines WHERE order_id = ?')
+          .all(orderId) as Array<{
+          id: number;
+          variation_id: number;
+          qty_in_wo: number;
+          qty_ready: number;
+          qty_delivered: number;
+        }>;
+
+        const hasDelivered = lines.some((l) => l.qty_delivered > 0);
+        const hasAssignedOrReady = lines.some((l) => l.qty_in_wo > 0 || l.qty_ready > 0);
+
+        if (hasDelivered && !isAdminUser) {
+          const err = new Error('Only Admin can delete an order with delivered items.');
+          (err as Error & { statusCode?: number }).statusCode = 403;
+          throw err;
+        }
+        if (hasAssignedOrReady && !isAdminUser && !req.permissions?.cancel_short_close_order) {
+          const err = new Error('Only Admin can delete an order already assigned to production.');
+          (err as Error & { statusCode?: number }).statusCode = 403;
+          throw err;
+        }
+
+        for (const l of lines) {
+          if (l.qty_ready > 0) {
+            db.prepare('UPDATE variations SET reserved = MAX(0, reserved - ?) WHERE id = ?').run(l.qty_ready, l.variation_id);
+          }
+          const links = db
+            .prepare('SELECT id, wo_line_id, qty_linked FROM wo_client_links WHERE order_line_id = ?')
+            .all(l.id) as Array<{ id: number; wo_line_id: number; qty_linked: number }>;
+          for (const lk of links) {
+            db.prepare('UPDATE work_order_lines SET qty_demand = MAX(0, qty_demand - ?) WHERE id = ?').run(
+              lk.qty_linked,
+              lk.wo_line_id
+            );
+          }
+          db.prepare('DELETE FROM wo_client_links WHERE order_line_id = ?').run(l.id);
+        }
+
+        db.prepare('DELETE FROM deliveries WHERE order_id = ?').run(orderId);
+        db.prepare('DELETE FROM order_lines WHERE order_id = ?').run(orderId);
+        db.prepare('DELETE FROM orders WHERE id = ?').run(orderId);
+
+        logActivity(
+          req.user!.username,
+          req.user!.role,
+          'Order Deleted',
+          'Order',
+          order.order_number,
+          `Permanently deleted order ${order.order_number}.`
+        );
+        return { orderNumber: order.order_number };
+      });
+
+      res.json({ ok: true, orderNumber: deleted.orderNumber });
+    } catch (err) {
+      const code = (err as Error & { statusCode?: number }).statusCode || 400;
+      sendError(res, code, err instanceof Error ? err.message : 'Failed to delete order');
     }
   });
 
@@ -1455,9 +1721,12 @@ export function createApiRouter() {
   // ---------------- DEMAND SUMMARY ----------------
   function computeDemandSummary(preset: string, customFrom: string, customTo: string, showWeight: boolean) {
     const today = todayIso();
-    let fromDate = today;
+    let fromDate = addDaysIso(today, -6);
     let toDate = today;
-    if (preset === 'yesterday') {
+    if (preset === 'today') {
+      fromDate = today;
+      toDate = today;
+    } else if (preset === 'yesterday') {
       fromDate = addDaysIso(today, -1);
       toDate = fromDate;
     } else if (preset === 'last7') {
@@ -1520,24 +1789,52 @@ export function createApiRouter() {
       remark: string;
     }>;
 
+    const woLinkRows = db
+      .prepare(
+        `SELECT wcl.order_line_id, wo.wo_number, wo.status as wo_status, m.name as manufacturer_name
+         FROM wo_client_links wcl
+         JOIN work_order_lines wol ON wol.id = wcl.wo_line_id
+         JOIN work_orders wo ON wo.id = wol.wo_id
+         JOIN manufacturers m ON m.id = wo.manufacturer_id
+         WHERE wo.status != 'Cancelled'`
+      )
+      .all() as Array<{ order_line_id: number; wo_number: string; wo_status: string; manufacturer_name: string }>;
+
+    const lineWoMap = new Map<number, Array<{ woNumber: string; manufacturerName: string; woStatus: string }>>();
+    for (const lk of woLinkRows) {
+      const list = lineWoMap.get(lk.order_line_id) || [];
+      if (!list.some((x) => x.woNumber === lk.wo_number)) {
+        list.push({ woNumber: lk.wo_number, manufacturerName: lk.manufacturer_name, woStatus: lk.wo_status });
+      }
+      lineWoMap.set(lk.order_line_id, list);
+    }
+
     const orderIds = new Set<number>();
     const clientIds = new Set<number>();
     let totalPieces = 0;
     let totalUnassigned = 0;
     let totalWeight = 0;
 
+    type WoRef = { woNumber: string; manufacturerName: string; woStatus: string };
+
     type ClientDetail = {
+      orderId: number;
       clientId: number;
       clientName: string;
       orderNumber: string;
       orderLineId: number;
+      orderDate: string;
       qty: number;
+      assigned: number;
       unassigned: number;
       deliveryDate: string;
+      variationId: number;
       sku: string;
       finish: string;
       size: string;
       karat: string;
+      weight?: number;
+      linkedWos: WoRef[];
     };
 
     type VarEntry = {
@@ -1548,9 +1845,13 @@ export function createApiRouter() {
       karat: string;
       photoUrl: string;
       qty: number;
+      assigned: number;
+      weight: number;
       clientsSet: Set<number>;
       unassigned: number;
       stockAvailable: number;
+      earliestDeliveryDate: string;
+      woMap: Map<string, WoRef>;
       clientDetails: ClientDetail[];
     };
 
@@ -1561,10 +1862,14 @@ export function createApiRouter() {
       category: string;
       photoUrl: string;
       qty: number;
+      assigned: number;
+      weight: number;
       clientsSet: Set<number>;
       unassigned: number;
       stockAvailable: number;
+      earliestDeliveryDate: string;
       remark: string;
+      woMap: Map<string, WoRef>;
       variationsMap: Map<number, VarEntry>;
       clientDetails: ClientDetail[];
     };
@@ -1576,11 +1881,14 @@ export function createApiRouter() {
       orderIds.add(r.order_id);
       clientIds.add(r.client_id);
       const unassigned = Math.max(0, r.qty_ordered - r.qty_in_wo - r.qty_ready - r.qty_delivered - r.qty_short_closed);
+      const assigned = Math.max(0, r.qty_in_wo + r.qty_ready + r.qty_delivered);
       const avail = Math.max(0, r.on_hand - r.reserved);
+      const lineWeight = r.qty_ordered * r.approx_weight;
+      const lineWos = lineWoMap.get(r.order_line_id) || [];
 
       totalPieces += r.qty_ordered;
       totalUnassigned += unassigned;
-      totalWeight += r.qty_ordered * r.approx_weight;
+      totalWeight += lineWeight;
 
       const photos: string[] = (() => {
         try {
@@ -1601,10 +1909,14 @@ export function createApiRouter() {
           category: r.category || 'Jewelry',
           photoUrl: designPhoto,
           qty: 0,
+          assigned: 0,
+          weight: 0,
           clientsSet: new Set(),
           unassigned: 0,
           stockAvailable: 0,
+          earliestDeliveryDate: '',
           remark: r.remark,
+          woMap: new Map(),
           variationsMap: new Map(),
           clientDetails: [],
         };
@@ -1613,8 +1925,14 @@ export function createApiRouter() {
       }
 
       dEntry.qty += r.qty_ordered;
+      dEntry.assigned += assigned;
+      dEntry.weight += lineWeight;
       dEntry.clientsSet.add(r.client_id);
       dEntry.unassigned += unassigned;
+      for (const w of lineWos) dEntry.woMap.set(w.woNumber, w);
+      if (r.delivery_date && (!dEntry.earliestDeliveryDate || r.delivery_date < dEntry.earliestDeliveryDate)) {
+        dEntry.earliestDeliveryDate = r.delivery_date;
+      }
 
       const seenVars = seenVariationStockForDesign.get(r.design_id)!;
       if (!seenVars.has(r.variation_id)) {
@@ -1623,17 +1941,23 @@ export function createApiRouter() {
       }
 
       const cDetail: ClientDetail = {
+        orderId: r.order_id,
         clientId: r.client_id,
         clientName: r.client_name,
         orderNumber: r.order_number,
         orderLineId: r.order_line_id,
+        orderDate: r.order_date,
         qty: r.qty_ordered,
+        assigned,
         unassigned,
         deliveryDate: r.delivery_date,
+        variationId: r.variation_id,
         sku: r.sku,
         finish: r.finish,
         size: r.size,
         karat: r.karat,
+        ...(showWeight ? { weight: Math.round(lineWeight * 100) / 100 } : {}),
+        linkedWos: lineWos,
       };
       dEntry.clientDetails.push(cDetail);
 
@@ -1647,16 +1971,26 @@ export function createApiRouter() {
           karat: r.karat,
           photoUrl: varPhoto,
           qty: 0,
+          assigned: 0,
+          weight: 0,
           clientsSet: new Set(),
           unassigned: 0,
           stockAvailable: avail,
+          earliestDeliveryDate: '',
+          woMap: new Map(),
           clientDetails: [],
         };
         dEntry.variationsMap.set(r.variation_id, vEntry);
       }
       vEntry.qty += r.qty_ordered;
+      vEntry.assigned += assigned;
+      vEntry.weight += lineWeight;
       vEntry.clientsSet.add(r.client_id);
       vEntry.unassigned += unassigned;
+      for (const w of lineWos) vEntry.woMap.set(w.woNumber, w);
+      if (r.delivery_date && (!vEntry.earliestDeliveryDate || r.delivery_date < vEntry.earliestDeliveryDate)) {
+        vEntry.earliestDeliveryDate = r.delivery_date;
+      }
       vEntry.clientDetails.push(cDetail);
     }
 
@@ -1669,10 +2003,14 @@ export function createApiRouter() {
         karat: v.karat,
         photoUrl: v.photoUrl,
         qty: v.qty,
+        assigned: v.assigned,
+        ...(showWeight ? { weight: Math.round(v.weight * 100) / 100 } : {}),
         clientsCount: v.clientsSet.size,
         unassigned: v.unassigned,
         stockAvailable: v.stockAvailable,
         toArrange: Math.max(0, v.unassigned - v.stockAvailable),
+        earliestDeliveryDate: v.earliestDeliveryDate,
+        linkedWos: Array.from(v.woMap.values()),
         clientDetails: v.clientDetails,
       }));
       const designToArrange = vars.reduce((acc, v) => acc + v.toArrange, 0);
@@ -1683,11 +2021,15 @@ export function createApiRouter() {
         category: d.category,
         photoUrl: d.photoUrl,
         qty: d.qty,
+        assigned: d.assigned,
+        ...(showWeight ? { weight: Math.round(d.weight * 100) / 100 } : {}),
         clientsCount: d.clientsSet.size,
         unassigned: d.unassigned,
         stockAvailable: d.stockAvailable,
         toArrange: designToArrange,
+        earliestDeliveryDate: d.earliestDeliveryDate,
         remark: d.remark,
+        linkedWos: Array.from(d.woMap.values()),
         variations: vars,
         clientDetails: d.clientDetails,
       };
@@ -1707,7 +2049,7 @@ export function createApiRouter() {
   }
 
   router.get('/demand-summary', requirePermission('view_demand_summary'), (req: AuthenticatedRequest, res) => {
-    const preset = String(req.query.preset || 'today');
+    const preset = String(req.query.preset || 'last7');
     const from = String(req.query.from || '');
     const to = String(req.query.to || '');
     res.json(computeDemandSummary(preset, from, to, canViewWeight(req)));
@@ -1725,7 +2067,7 @@ export function createApiRouter() {
   });
 
   router.get('/demand-summary/export/excel', requirePermission('view_demand_summary'), async (req: AuthenticatedRequest, res) => {
-    const preset = String(req.query.preset || 'today');
+    const preset = String(req.query.preset || 'last7');
     const from = String(req.query.from || '');
     const to = String(req.query.to || '');
     const data = computeDemandSummary(preset, from, to, canViewWeight(req));
@@ -1802,7 +2144,7 @@ export function createApiRouter() {
         `SELECT ol.id as order_line_id, ol.order_id, o.order_number, o.delivery_date, o.order_date,
                 c.id as client_id, c.name as client_name,
                 ol.variation_id, v.sku, v.finish, v.size, v.karat, v.photo_url as var_photo, v.on_hand, v.reserved,
-                d.id as design_id, d.design_code, d.name as design_name, d.photos_json,
+                d.id as design_id, d.design_code, d.name as design_name, d.category, d.photos_json,
                 (ol.qty_ordered - ol.qty_in_wo - ol.qty_ready - ol.qty_delivered - ol.qty_short_closed) as qty_unassigned
          FROM order_lines ol
          JOIN orders o ON o.id = ol.order_id
@@ -1832,6 +2174,7 @@ export function createApiRouter() {
       design_id: number;
       design_code: string;
       design_name: string;
+      category: string;
       photos_json: string;
       qty_unassigned: number;
     }>;
@@ -1848,6 +2191,7 @@ export function createApiRouter() {
         orderLineId: l.order_line_id,
         orderId: l.order_id,
         orderNumber: l.order_number,
+        orderDate: l.order_date,
         deliveryDate: l.delivery_date,
         clientId: l.client_id,
         clientName: l.client_name,
@@ -1861,6 +2205,7 @@ export function createApiRouter() {
         designId: l.design_id,
         designCode: l.design_code,
         designName: l.design_name,
+        category: l.category || 'Jewelry',
         qtyUnassigned: l.qty_unassigned,
       };
     });
@@ -1870,22 +2215,33 @@ export function createApiRouter() {
 
   router.post('/work-orders', requirePermission('assign_work_order'), (req: AuthenticatedRequest, res) => {
     try {
-      const { manufacturerId, expectedDate, notes, belowMoqReason, saveMode, items } = req.body || {};
-      if (!manufacturerId || !expectedDate || !Array.isArray(items) || items.length === 0) {
-        sendError(res, 400, 'Manufacturer, expected date, and at least one assignment item are required.');
+      const { manufacturerId, assignDate, expectedDate, notes, belowMoqReason, saveMode, items } = req.body || {};
+      if (!manufacturerId || !Array.isArray(items) || items.length === 0) {
+        sendError(res, 400, 'Manufacturer and at least one assignment item are required.');
         return;
       }
 
       const result = runInTransaction(() => {
-        const mfg = db.prepare('SELECT id, name FROM manufacturers WHERE id = ?').get(Number(manufacturerId)) as
-          | { id: number; name: string }
+        const mfg = db.prepare('SELECT id, name, lead_days FROM manufacturers WHERE id = ?').get(Number(manufacturerId)) as
+          | { id: number; name: string; lead_days: number }
           | undefined;
         if (!mfg) throw new Error('Manufacturer not found.');
 
         const now = new Date().toISOString();
         const today = todayIso();
+        const resolvedAssignDate =
+          typeof assignDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(assignDate.trim()) ? assignDate.trim() : today;
+        const resolvedExpectedDate =
+          typeof expectedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expectedDate.trim())
+            ? expectedDate.trim()
+            : (() => {
+                const d = new Date(`${resolvedAssignDate}T00:00:00Z`);
+                d.setUTCDate(d.getUTCDate() + Math.max(0, Number(mfg.lead_days) || 0));
+                return d.toISOString().slice(0, 10);
+              })();
         const status = saveMode === 'sent' ? 'Sent' : 'Draft';
-        const sentDate = saveMode === 'sent' ? today : '';
+        const sentDate = saveMode === 'sent' ? resolvedAssignDate : '';
+        const createdAt = resolvedAssignDate === today ? now : `${resolvedAssignDate}T${now.slice(11)}`;
         const woNumber = nextSequenceNumber('work_orders', 'wo_number', 'WO-', 1);
 
         // Verify all client allocations atomically first (prevents double-assign race condition!)
@@ -1948,13 +2304,13 @@ export function createApiRouter() {
           .run(
             woNumber,
             mfg.id,
-            String(expectedDate),
+            resolvedExpectedDate,
             sentDate,
             status,
             String(notes || '').trim(),
             String(belowMoqReason || '').trim(),
             req.user!.displayName,
-            now
+            createdAt
           );
         const woId = Number(woRes.lastInsertRowid);
 
@@ -2070,7 +2426,7 @@ export function createApiRouter() {
     const woLines = db
       .prepare(
         `SELECT wol.*, v.sku, v.finish, v.size, v.karat, v.approx_weight, v.photo_url as var_photo,
-                d.id as design_id, d.design_code, d.name as design_name, d.photos_json
+                d.id as design_id, d.design_code, d.name as design_name, d.category, d.photos_json
          FROM work_order_lines wol
          JOIN variations v ON v.id = wol.variation_id
          JOIN designs d ON d.id = v.design_id
@@ -2090,6 +2446,10 @@ export function createApiRouter() {
       qty_awaiting_qc: number;
       qty_undistributed: number;
       qty_short_closed: number;
+      qty_wip?: number;
+      wip_plan_date?: string;
+      last_wip_date?: string;
+      wip_stage?: string;
       notes: string;
       sku: string;
       finish: string;
@@ -2100,6 +2460,7 @@ export function createApiRouter() {
       design_id: number;
       design_code: string;
       design_name: string;
+      category: string;
       photos_json: string;
     }>;
 
@@ -2140,6 +2501,7 @@ export function createApiRouter() {
       let awaitingQc = 0;
       let pending = 0;
       let undistributed = 0;
+      let wipTotal = 0;
 
       const mappedLines = lines.map((l) => {
         const photos: string[] = (() => {
@@ -2150,6 +2512,7 @@ export function createApiRouter() {
           }
         })();
         const linePending = Math.max(0, l.qty_to_vendor - l.qty_accepted - l.qty_awaiting_qc - l.qty_short_closed);
+        const lineWip = Math.max(0, Number(l.qty_wip) || 0);
         ordered += l.qty_to_vendor;
         received += l.qty_received;
         accepted += l.qty_accepted;
@@ -2157,6 +2520,7 @@ export function createApiRouter() {
         awaitingQc += l.qty_awaiting_qc;
         pending += linePending;
         undistributed += l.qty_undistributed;
+        wipTotal += lineWip;
 
         return {
           id: l.id,
@@ -2166,6 +2530,7 @@ export function createApiRouter() {
           designId: l.design_id,
           designCode: l.design_code,
           designName: l.design_name,
+          category: l.category || 'Jewelry',
           finish: l.finish,
           size: l.size,
           karat: l.karat,
@@ -2181,12 +2546,17 @@ export function createApiRouter() {
           qtyUndistributed: l.qty_undistributed,
           qtyShortClosed: l.qty_short_closed,
           qtyPending: linePending,
+          qtyWip: lineWip,
+          wipPlanDate: String(l.wip_plan_date || ''),
+          lastWipDate: String(l.last_wip_date || ''),
+          wipStage: String(l.wip_stage || ''),
           notes: l.notes,
           clients: clientLinks.filter((cl) => cl.wo_line_id === l.id),
           ...(showWeight ? { approxWeight: l.approx_weight } : {}),
         };
       });
 
+      const assignDate = wo.sent_date || String(wo.created_at || '').slice(0, 10);
       const isLate = !['Completed', 'Cancelled', 'Draft'].includes(wo.status) && wo.expected_date < today && pending > 0;
 
       return {
@@ -2194,6 +2564,7 @@ export function createApiRouter() {
         woNumber: wo.wo_number,
         manufacturerId: wo.manufacturer_id,
         manufacturerName: wo.manufacturer_name,
+        assignDate,
         expectedDate: wo.expected_date,
         sentDate: wo.sent_date,
         status: wo.status,
@@ -2209,6 +2580,7 @@ export function createApiRouter() {
         awaitingQc,
         pending,
         undistributed,
+        wipTotal,
         isLate,
         lines: mappedLines,
         receipts: receipts.filter((r) => r.wo_id === wo.id),
@@ -2233,27 +2605,237 @@ export function createApiRouter() {
     res.json({ ok: true, sentDate: today });
   });
 
-  router.post('/work-orders/:id/status', requirePermission('assign_work_order'), (req: AuthenticatedRequest, res) => {
+  router.post('/work-orders/:id/status', requireAuth, (req: AuthenticatedRequest, res) => {
+    const allowed =
+      req.user?.role === 'admin' ||
+      Boolean(req.permissions?.assign_work_order) ||
+      Boolean(req.permissions?.receive_qc_distribute);
+    if (!allowed) {
+      sendError(res, 403, 'Permission denied.');
+      return;
+    }
+
     const id = Number(req.params.id);
-    const { status, expectedDate } = req.body || {};
-    const wo = db.prepare('SELECT id, wo_number, status, expected_date FROM work_orders WHERE id = ?').get(id) as
-      | { id: number; wo_number: string; status: string; expected_date: string }
+    const { status, expectedDate, assignDate } = req.body || {};
+    const wo = db.prepare('SELECT id, wo_number, status, expected_date, sent_date FROM work_orders WHERE id = ?').get(id) as
+      | { id: number; wo_number: string; status: string; expected_date: string; sent_date: string }
       | undefined;
     if (!wo) {
       sendError(res, 404, 'Work Order not found.');
       return;
     }
-    const nextStatus = status && ['Draft', 'Sent', 'In Progress'].includes(status) ? status : wo.status;
-    const nextDate = expectedDate ? String(expectedDate) : wo.expected_date;
-    db.prepare('UPDATE work_orders SET status = ?, expected_date = ? WHERE id = ?').run(nextStatus, nextDate, id);
+
+    const allowedStatuses = ['Draft', 'Sent', 'In Progress', 'Partly Received', 'Completed'];
+    const nextStatus = status && allowedStatuses.includes(String(status)) ? String(status) : wo.status;
+    const isIso = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
+    const nextExpectedDate = isIso(expectedDate) ? expectedDate.trim() : wo.expected_date;
+    let nextSentDate = isIso(assignDate) ? assignDate.trim() : wo.sent_date;
+    if (nextStatus !== 'Draft' && !nextSentDate) {
+      nextSentDate = todayIso();
+    }
+
+    db.prepare('UPDATE work_orders SET status = ?, expected_date = ?, sent_date = ? WHERE id = ?').run(
+      nextStatus,
+      nextExpectedDate,
+      nextSentDate,
+      id
+    );
 
     const changes: string[] = [];
     if (nextStatus !== wo.status) changes.push(`Status: ${wo.status} -> ${nextStatus}`);
-    if (nextDate !== wo.expected_date) changes.push(`Expected date: ${wo.expected_date} -> ${nextDate}`);
+    if (nextSentDate !== wo.sent_date) changes.push(`Assigned date: ${wo.sent_date || '-'} -> ${nextSentDate}`);
+    if (nextExpectedDate !== wo.expected_date) changes.push(`Expected date: ${wo.expected_date} -> ${nextExpectedDate}`);
     if (changes.length > 0) {
       logActivity(req.user!.username, req.user!.role, 'WO Updated', 'WorkOrder', wo.wo_number, changes.join('; '));
     }
-    res.json({ ok: true });
+    res.json({ ok: true, status: nextStatus, sentDate: nextSentDate, expectedDate: nextExpectedDate });
+  });
+
+  router.put('/work-orders/:id/wip', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const allowed =
+        req.user?.role === 'admin' ||
+        Boolean(req.permissions?.assign_work_order) ||
+        Boolean(req.permissions?.receive_qc_distribute);
+      if (!allowed) {
+        sendError(res, 403, 'You do not have permission to update WIP or stages.');
+        return;
+      }
+
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        sendError(res, 400, 'Invalid Work Order id.');
+        return;
+      }
+
+      const { woStatus, assignDate, expectedDate, autoAdvance = true, lines } = req.body || {};
+      const isIso = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
+      const today = todayIso();
+
+      const updatedSummary = runInTransaction(() => {
+        const wo = db.prepare('SELECT * FROM work_orders WHERE id = ?').get(id) as
+          | { id: number; wo_number: string; status: string; expected_date: string; sent_date: string }
+          | undefined;
+        if (!wo) throw new Error('Work Order not found.');
+        if (wo.status === 'Cancelled') throw new Error('Cannot update a cancelled Work Order.');
+
+        let linesUpdated = 0;
+        let hasActiveWipOrStage = false;
+
+        if (Array.isArray(lines)) {
+          for (const rawLine of lines) {
+            const woLineId = Number(rawLine?.woLineId);
+            if (!Number.isInteger(woLineId) || woLineId <= 0) continue;
+
+            const existingLine = db
+              .prepare('SELECT id, qty_to_vendor, qty_wip, wip_plan_date, last_wip_date, wip_stage, notes FROM work_order_lines WHERE id = ? AND wo_id = ?')
+              .get(woLineId, id) as
+              | {
+                  id: number;
+                  qty_to_vendor: number;
+                  qty_wip: number;
+                  wip_plan_date: string;
+                  last_wip_date: string;
+                  wip_stage: string;
+                  notes: string;
+                }
+              | undefined;
+            if (!existingLine) continue;
+
+            const nextQtyWip =
+              rawLine.qtyWip !== undefined ? Math.max(0, Math.floor(Number(rawLine.qtyWip) || 0)) : existingLine.qty_wip;
+            const nextStage =
+              rawLine.wipStage !== undefined ? String(rawLine.wipStage || '').trim().slice(0, 64) : existingLine.wip_stage;
+            const nextPlanDate =
+              rawLine.wipPlanDate !== undefined
+                ? isIso(rawLine.wipPlanDate)
+                  ? rawLine.wipPlanDate.trim()
+                  : ''
+                : existingLine.wip_plan_date;
+            const nextNotes =
+              rawLine.notes !== undefined ? String(rawLine.notes || '').trim().slice(0, 500) : existingLine.notes;
+
+            if (nextQtyWip > 0 || (nextStage && nextStage !== 'Not Started')) {
+              hasActiveWipOrStage = true;
+            }
+
+            const wipChanged =
+              nextQtyWip !== existingLine.qty_wip ||
+              nextStage !== existingLine.wip_stage ||
+              nextPlanDate !== existingLine.wip_plan_date;
+            const nextLastWipDate = wipChanged ? today : existingLine.last_wip_date;
+
+            db.prepare(
+              `UPDATE work_order_lines
+               SET qty_wip = ?, wip_stage = ?, wip_plan_date = ?, last_wip_date = ?, notes = ?
+               WHERE id = ? AND wo_id = ?`
+            ).run(nextQtyWip, nextStage, nextPlanDate, nextLastWipDate, nextNotes, woLineId, id);
+
+            if (wipChanged || nextNotes !== existingLine.notes) {
+              linesUpdated += 1;
+            }
+          }
+        }
+
+        const allowedStatuses = ['Draft', 'Sent', 'In Progress', 'Partly Received', 'Completed'];
+        let nextStatus = wo.status;
+        if (typeof woStatus === 'string' && allowedStatuses.includes(woStatus)) {
+          nextStatus = woStatus;
+        } else if (autoAdvance && wo.status === 'Sent' && hasActiveWipOrStage) {
+          nextStatus = 'In Progress';
+        }
+
+        const nextSentDate = isIso(assignDate) ? assignDate.trim() : wo.sent_date || (nextStatus !== 'Draft' ? today : '');
+        const nextExpectedDate = isIso(expectedDate) ? expectedDate.trim() : wo.expected_date;
+
+        db.prepare('UPDATE work_orders SET status = ?, sent_date = ?, expected_date = ? WHERE id = ?').run(
+          nextStatus,
+          nextSentDate,
+          nextExpectedDate,
+          id
+        );
+
+        logActivity(
+          req.user!.username,
+          req.user!.role,
+          'Manual WIP / Stage Updated',
+          'WorkOrder',
+          wo.wo_number,
+          `Updated ${linesUpdated} line(s); status: ${nextStatus}.`
+        );
+
+        return { woNumber: wo.wo_number, status: nextStatus, linesUpdated };
+      });
+
+      res.json({ ok: true, ...updatedSummary });
+    } catch (err) {
+      sendError(res, 400, err instanceof Error ? err.message : 'Failed to update WIP & stages.');
+    }
+  });
+
+  router.delete('/work-orders/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      const isAdminUser = req.user!.role === 'admin';
+      if (!isAdminUser && !req.permissions?.assign_work_order && !req.permissions?.cancel_short_close_order) {
+        sendError(res, 403, 'You do not have permission to delete work orders.');
+        return;
+      }
+
+      const woId = Number(req.params.id);
+      const deleted = runInTransaction(() => {
+        const wo = db.prepare('SELECT id, wo_number, status FROM work_orders WHERE id = ?').get(woId) as
+          | { id: number; wo_number: string; status: string }
+          | undefined;
+        if (!wo) {
+          const err = new Error('Work Order not found.');
+          (err as Error & { statusCode?: number }).statusCode = 404;
+          throw err;
+        }
+
+        const lines = db
+          .prepare('SELECT id, qty_received, qty_accepted, qty_awaiting_qc FROM work_order_lines WHERE wo_id = ?')
+          .all(woId) as Array<{ id: number; qty_received: number; qty_accepted: number; qty_awaiting_qc: number }>;
+
+        if (lines.some((l) => l.qty_received > 0 || l.qty_accepted > 0 || l.qty_awaiting_qc > 0)) {
+          throw new Error(`Cannot delete ${wo.wo_number} because goods have already been received against it.`);
+        }
+
+        const links = db
+          .prepare(
+            `SELECT wcl.order_line_id, wcl.qty_linked
+             FROM wo_client_links wcl
+             JOIN work_order_lines wol ON wol.id = wcl.wo_line_id
+             WHERE wol.wo_id = ?`
+          )
+          .all(woId) as Array<{ order_line_id: number; qty_linked: number }>;
+
+        for (const lk of links) {
+          db.prepare('UPDATE order_lines SET qty_in_wo = MAX(0, qty_in_wo - ?) WHERE id = ?').run(
+            lk.qty_linked,
+            lk.order_line_id
+          );
+        }
+
+        db.prepare('DELETE FROM wo_receipts WHERE wo_id = ?').run(woId);
+        db.prepare('DELETE FROM work_order_lines WHERE wo_id = ?').run(woId);
+        db.prepare('DELETE FROM work_orders WHERE id = ?').run(woId);
+
+        logActivity(
+          req.user!.username,
+          req.user!.role,
+          'Work Order Deleted',
+          'WorkOrder',
+          wo.wo_number,
+          `Deleted work order ${wo.wo_number} and released linked order lines back to Unassigned.`
+        );
+        return { woNumber: wo.wo_number };
+      });
+
+      res.json({ ok: true, woNumber: deleted.woNumber });
+    } catch (err) {
+      const code = (err as Error & { statusCode?: number }).statusCode || 400;
+      sendError(res, code, err instanceof Error ? err.message : 'Failed to delete work order');
+    }
   });
 
   router.post('/work-orders/wip-pdf/preview', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -4137,24 +4719,95 @@ export function createApiRouter() {
     try {
       const { manufacturerId, dateFrom, dateTo, category, size, finish, karat, status, search } = req.query;
       const mId = manufacturerId ? Number(manufacturerId) : 0;
+      const today = todayIso();
+
+      const manufacturers = db
+        .prepare('SELECT id, name, lead_days, moq_per_design, active FROM manufacturers WHERE active = 1 ORDER BY id ASC')
+        .all() as Array<{ id: number; name: string; lead_days: number; moq_per_design: number; active: number }>;
+
+      const summaryRows = db
+        .prepare(
+          `SELECT
+             m.id as manufacturer_id,
+             COUNT(DISTINCT wo.id) as wo_count,
+             COUNT(DISTINCT CASE WHEN wo.status NOT IN ('Completed', 'Cancelled') THEN wo.id END) as open_wo_count,
+             COUNT(DISTINCT CASE WHEN wo.status NOT IN ('Draft', 'Completed', 'Cancelled') AND wo.expected_date != '' AND wo.expected_date < ? THEN wo.id END) as late_wo_count,
+             COALESCE(SUM(wol.qty_to_vendor), 0) as total_ordered,
+             COALESCE(SUM(wol.qty_wip), 0) as total_wip,
+             COALESCE(SUM(wol.qty_accepted), 0) as total_received,
+             COALESCE(SUM(wol.qty_rejected), 0) as total_rejected,
+             COALESCE(SUM(MAX(0, wol.qty_to_vendor - wol.qty_accepted - wol.qty_short_closed)), 0) as total_pending,
+             MAX(COALESCE(NULLIF(wo.sent_date, ''), substr(wo.created_at, 1, 10))) as last_order_date
+           FROM manufacturers m
+           LEFT JOIN work_orders wo ON wo.manufacturer_id = m.id AND wo.status != 'Cancelled'
+           LEFT JOIN work_order_lines wol ON wol.wo_id = wo.id
+           WHERE m.active = 1
+           GROUP BY m.id`
+        )
+        .all(today) as Array<{
+          manufacturer_id: number;
+          wo_count: number;
+          open_wo_count: number;
+          late_wo_count: number;
+          total_ordered: number;
+          total_wip: number;
+          total_received: number;
+          total_rejected: number;
+          total_pending: number;
+          last_order_date: string | null;
+        }>;
+
+      const summaryMap = new Map(summaryRows.map((s) => [s.manufacturer_id, s]));
+      const vendorSummaries = manufacturers.map((m) => {
+        const s = summaryMap.get(m.id);
+        return {
+          id: m.id,
+          name: m.name,
+          lead_days: m.lead_days,
+          moq_per_design: m.moq_per_design,
+          woCount: s?.wo_count || 0,
+          openWoCount: s?.open_wo_count || 0,
+          lateWoCount: s?.late_wo_count || 0,
+          totalOrdered: s?.total_ordered || 0,
+          totalWip: s?.total_wip || 0,
+          totalReceived: s?.total_received || 0,
+          totalRejected: s?.total_rejected || 0,
+          totalPending: s?.total_pending || 0,
+          lastOrderDate: s?.last_order_date || '',
+        };
+      });
 
       let query = `
         SELECT
           wo.id as wo_id,
           wo.wo_number,
           wo.sent_date,
+          wo.expected_date,
+          substr(wo.created_at, 1, 10) as created_date,
+          COALESCE(NULLIF(wo.sent_date, ''), substr(wo.created_at, 1, 10)) as effective_date,
           wo.status as wo_status,
+          wo.revision as wo_revision,
+          wo.notes as wo_notes,
           m.id as manufacturer_id,
           m.name as manufacturer_name,
           wol.id as wo_line_id,
+          wol.qty_demand,
+          wol.qty_from_stock,
+          wol.qty_extra_moq,
           wol.qty_to_vendor,
           wol.qty_received,
           wol.qty_accepted,
+          wol.qty_rejected,
+          wol.qty_short_closed,
           wol.qty_wip,
+          MAX(0, wol.qty_to_vendor - wol.qty_accepted - wol.qty_short_closed) as qty_pending,
+          wol.notes as line_notes,
           v.id as variation_id,
+          d.id as design_id,
           d.design_code,
           d.name as design_name,
           d.category,
+          d.photos_json,
           v.sku,
           v.finish,
           v.size,
@@ -4166,7 +4819,7 @@ export function createApiRouter() {
         JOIN manufacturers m ON m.id = wo.manufacturer_id
         JOIN variations v ON v.id = wol.variation_id
         JOIN designs d ON d.id = v.design_id
-        WHERE 1=1
+        WHERE wo.status != 'Cancelled'
       `;
       const params: any[] = [];
       if (mId > 0) {
@@ -4174,11 +4827,11 @@ export function createApiRouter() {
         params.push(mId);
       }
       if (dateFrom) {
-        query += ` AND wo.sent_date >= ?`;
+        query += ` AND COALESCE(NULLIF(wo.sent_date, ''), substr(wo.created_at, 1, 10)) >= ?`;
         params.push(String(dateFrom));
       }
       if (dateTo) {
-        query += ` AND wo.sent_date <= ?`;
+        query += ` AND COALESCE(NULLIF(wo.sent_date, ''), substr(wo.created_at, 1, 10)) <= ?`;
         params.push(String(dateTo));
       }
       if (category) {
@@ -4203,16 +4856,57 @@ export function createApiRouter() {
       }
       if (search) {
         const s = `%${String(search).trim().toLowerCase()}%`;
-        query += ` AND (wo.wo_number LIKE ? OR d.design_code LIKE ? OR d.name LIKE ? OR v.sku LIKE ?)`;
+        query += ` AND (LOWER(wo.wo_number) LIKE ? OR LOWER(d.design_code) LIKE ? OR LOWER(d.name) LIKE ? OR LOWER(v.sku) LIKE ?)`;
         params.push(s, s, s, s);
       }
 
-      query += ` ORDER BY wo.sent_date DESC, wo.id DESC`;
-      const rows = db.prepare(query).all(...params) as any[];
+      query += ` ORDER BY COALESCE(NULLIF(wo.sent_date, ''), substr(wo.created_at, 1, 10)) DESC, wo.id DESC, wol.id ASC`;
+      const rawRows = db.prepare(query).all(...params) as any[];
 
-      const manufacturers = db.prepare('SELECT * FROM manufacturers WHERE active = 1 ORDER BY name').all();
+      // Linked client details per WO line
+      const woLineIds = rawRows.map((r) => r.wo_line_id);
+      const clientLinksMap = new Map<number, Array<{ client_name: string; order_number: string; qty_linked: number }>>();
+      if (woLineIds.length > 0) {
+        const linkRows = db
+          .prepare(
+            `SELECT wcl.wo_line_id, wcl.qty_linked, o.order_number, c.name as client_name
+             FROM wo_client_links wcl
+             JOIN order_lines ol ON ol.id = wcl.order_line_id
+             JOIN orders o ON o.id = ol.order_id
+             JOIN clients c ON c.id = o.client_id
+             WHERE wcl.wo_line_id IN (${woLineIds.map(() => '?').join(',')})`
+          )
+          .all(...woLineIds) as Array<{ wo_line_id: number; qty_linked: number; order_number: string; client_name: string }>;
+        for (const lr of linkRows) {
+          const list = clientLinksMap.get(lr.wo_line_id) || [];
+          list.push({ client_name: lr.client_name, order_number: lr.order_number, qty_linked: lr.qty_linked });
+          clientLinksMap.set(lr.wo_line_id, list);
+        }
+      }
 
-      res.json({ manufacturers, rows });
+      const rows = rawRows.map((r) => {
+        const photos: string[] = (() => {
+          try {
+            return JSON.parse(r.photos_json || '[]');
+          } catch {
+            return [];
+          }
+        })();
+        const isLate =
+          !['Draft', 'Completed', 'Cancelled'].includes(r.wo_status) &&
+          Boolean(r.expected_date) &&
+          r.expected_date < today &&
+          r.qty_pending > 0;
+        const { photos_json: _ignored, ...rest } = r;
+        return {
+          ...rest,
+          photo_url: r.photo_url || photos[0] || '',
+          is_late: isLate,
+          clients: clientLinksMap.get(r.wo_line_id) || [],
+        };
+      });
+
+      res.json({ manufacturers, vendorSummaries, rows });
     } catch (err) {
       sendError(res, 500, err instanceof Error ? err.message : 'Failed to load manufacturer ledger');
     }

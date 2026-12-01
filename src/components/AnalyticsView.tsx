@@ -41,34 +41,34 @@ export function AnalyticsView() {
   }, []);
 
   if (loading) {
-    return <div className="bg-white border border-neutral-200 rounded p-8 text-center text-sm text-neutral-500">Loading analytics...</div>;
+    return <div className="surface-card p-8 text-center text-sm text-slate-500">Loading analytics...</div>;
   }
   if (error || !data) {
-    return <div className="bg-white border border-red-200 rounded p-6 text-sm text-red-700">{error || 'Analytics unavailable.'}</div>;
+    return <div className="bg-white border border-red-200 rounded-xl p-6 text-sm text-red-700">{error || 'Analytics unavailable.'}</div>;
   }
 
   const maxDaily = Math.max(1, ...data.demand.dailyTrend.map((d) => d.pieces));
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 animate-fade-up">
       {/* 1. Demand */}
-      <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-        <div className="px-4 py-3 border-b border-neutral-200 bg-neutral-50">
-          <h2 className="text-sm font-semibold text-neutral-900">1. Demand — Top Designs & Daily Trend</h2>
+      <div className="table-shell">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/80">
+          <h2 className="text-sm font-bold text-slate-900">1. Demand — Top Designs & Daily Trend</h2>
         </div>
         <div className="p-4 space-y-4">
           {data.demand.dailyTrend.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-xs font-medium text-neutral-500">Daily Order Pieces</div>
-              <div className="flex items-end gap-2.5 h-28 pt-2 border-b border-neutral-200 overflow-x-auto">
+              <div className="text-xs font-semibold text-slate-500">Daily Order Pieces</div>
+              <div className="flex items-end gap-2.5 h-28 pt-2 border-b border-slate-200 overflow-x-auto">
                 {data.demand.dailyTrend.map((d) => (
                   <div key={d.date} className="flex-1 flex flex-col items-center gap-1 min-w-[42px]">
-                    <span className="text-[13px] tabular-nums text-neutral-700">{d.pieces}</span>
+                    <span className="text-[13px] font-mono font-semibold tabular-nums text-slate-800">{d.pieces}</span>
                     <div
-                      className="w-full max-w-[32px] bg-neutral-800 rounded-t"
+                      className="w-full max-w-[32px] bg-slate-900 rounded-t transition-all duration-300"
                       style={{ height: `${Math.max(4, Math.round((d.pieces / maxDaily) * 56))}px` }}
                     />
-                    <span className="text-[13px] text-neutral-600 whitespace-nowrap">{d.date.slice(5)}</span>
+                    <span className="text-[13px] text-slate-600 whitespace-nowrap">{d.date.slice(5)}</span>
                   </div>
                 ))}
               </div>
@@ -77,23 +77,23 @@ export function AnalyticsView() {
 
           <table className="w-full text-sm border-collapse">
             <thead>
-              <tr className="bg-[#1F2937] text-white text-left">
-                <th className="py-2 px-3 font-medium">Design</th>
-                <th className="py-2 px-3 font-medium">Category</th>
-                <th className="py-2 px-3 font-medium text-right">Orders</th>
-                <th className="py-2 px-3 font-medium text-right">Pieces</th>
+              <tr className="bg-slate-900 text-white text-left">
+                <th className="py-2.5 px-3 font-semibold">Design</th>
+                <th className="py-2.5 px-3 font-semibold">Category</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Orders</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Pieces</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-200">
+            <tbody className="divide-y divide-slate-200/80">
               {data.demand.topDesigns.map((d) => (
-                <tr key={d.design_code}>
-                  <td className="py-2 px-3 font-medium text-neutral-900">
-                    <span className="font-mono text-[#926314] mr-1.5">{d.design_code}</span>
+                <tr key={d.design_code} className="hover:bg-slate-50/80 transition-colors">
+                  <td className="py-2.5 px-3 font-semibold text-slate-900">
+                    <span className="font-mono font-bold text-[#9A6B16] mr-1.5">{d.design_code}</span>
                     {d.name}
                   </td>
-                  <td className="py-2 px-3 text-neutral-600">{d.category}</td>
-                  <td className="py-2 px-3 text-right font-mono tabular-nums">{d.order_count}</td>
-                  <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">{d.total_pieces}</td>
+                  <td className="py-2.5 px-3 text-slate-600">{d.category}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{d.order_count}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900">{d.total_pieces}</td>
                 </tr>
               ))}
             </tbody>
@@ -102,30 +102,30 @@ export function AnalyticsView() {
       </div>
 
       {/* 2. Clients */}
-      <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-        <div className="px-4 py-3 border-b border-neutral-200 bg-neutral-50">
-          <h2 className="text-sm font-semibold text-neutral-900">2. Clients — Order Volume & Last Order</h2>
+      <div className="table-shell">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/80">
+          <h2 className="text-sm font-bold text-slate-900">2. Clients — Order Volume & Last Order</h2>
         </div>
         <div className="p-4 overflow-x-auto">
           <table className="w-full text-sm border-collapse">
             <thead>
-              <tr className="bg-[#1F2937] text-white text-left">
-                <th className="py-2 px-3 font-medium">Client</th>
-                <th className="py-2 px-3 font-medium">Last Order</th>
-                <th className="py-2 px-3 font-medium text-right">Orders</th>
-                <th className="py-2 px-3 font-medium text-right">Pieces</th>
+              <tr className="bg-slate-900 text-white text-left">
+                <th className="py-2.5 px-3 font-semibold">Client</th>
+                <th className="py-2.5 px-3 font-semibold">Last Order</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Orders</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Pieces</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-200">
+            <tbody className="divide-y divide-slate-200/80">
               {data.clients.map((c, i) => (
-                <tr key={i}>
-                  <td className="py-2 px-3">
-                    <div className="font-medium text-neutral-900">{c.name}</div>
-                    <div className="text-xs font-mono text-neutral-500">{c.phone}</div>
+                <tr key={i} className="hover:bg-slate-50/80 transition-colors">
+                  <td className="py-2.5 px-3">
+                    <div className="font-semibold text-slate-900">{c.name}</div>
+                    <div className="text-xs font-mono text-slate-500">{c.phone}</div>
                   </td>
-                  <td className="py-2 px-3 font-mono text-xs text-neutral-700">{c.last_order_date || '-'}</td>
-                  <td className="py-2 px-3 text-right font-mono tabular-nums">{c.total_orders}</td>
-                  <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">{c.total_pieces}</td>
+                  <td className="py-2.5 px-3 font-mono text-xs text-slate-700">{c.last_order_date || '-'}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">{c.total_orders}</td>
+                  <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900">{c.total_pieces}</td>
                 </tr>
               ))}
             </tbody>
@@ -134,36 +134,36 @@ export function AnalyticsView() {
       </div>
 
       {/* 3. Manufacturer Performance */}
-      <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-        <div className="px-4 py-3 border-b border-neutral-200 bg-neutral-50">
-          <h2 className="text-sm font-semibold text-neutral-900">3. Manufacturer Performance — Rejects & Delays</h2>
+      <div className="table-shell">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/80">
+          <h2 className="text-sm font-bold text-slate-900">3. Manufacturer Performance — Rejects & Delays</h2>
         </div>
         <div className="p-4 overflow-x-auto">
           <table className="w-full text-sm border-collapse">
             <thead>
-              <tr className="bg-[#1F2937] text-white text-left">
-                <th className="py-2 px-3 font-medium">Manufacturer</th>
-                <th className="py-2 px-3 font-medium text-right">WOs</th>
-                <th className="py-2 px-3 font-medium text-right">Ordered</th>
-                <th className="py-2 px-3 font-medium text-right">Accepted</th>
-                <th className="py-2 px-3 font-medium text-right">Rejected</th>
-                <th className="py-2 px-3 font-medium text-right">Reject %</th>
-                <th className="py-2 px-3 font-medium text-right">Late WOs</th>
+              <tr className="bg-slate-900 text-white text-left">
+                <th className="py-2.5 px-3 font-semibold">Manufacturer</th>
+                <th className="py-2.5 px-3 font-semibold text-right">WOs</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Ordered</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Accepted</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Rejected</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Reject %</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Late WOs</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-neutral-200">
+            <tbody className="divide-y divide-slate-200/80">
               {data.manufacturers.map((m) => {
                 const inspected = m.accepted_pcs + m.rejected_pcs;
                 const rejRate = inspected > 0 ? ((m.rejected_pcs / inspected) * 100).toFixed(1) : '0.0';
                 return (
-                  <tr key={m.name}>
-                    <td className="py-2 px-3 font-medium text-neutral-900">{m.name}</td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums">{m.total_wos}</td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums">{m.ordered_pcs}</td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700">{m.accepted_pcs}</td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">{m.rejected_pcs}</td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums">{rejRate}%</td>
-                    <td className={`py-2 px-3 text-right font-mono tabular-nums ${m.late_wos > 0 ? 'text-red-700 font-semibold' : ''}`}>
+                  <tr key={m.name} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">{m.name}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{m.total_wos}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{m.ordered_pcs}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-emerald-700">{m.accepted_pcs}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-red-700">{m.rejected_pcs}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{rejRate}%</td>
+                    <td className={`py-2.5 px-3 text-right font-mono tabular-nums ${m.late_wos > 0 ? 'text-red-700 font-bold' : ''}`}>
                       {m.late_wos}
                     </td>
                   </tr>
@@ -175,19 +175,19 @@ export function AnalyticsView() {
       </div>
 
       {/* 4. Stock Health */}
-      <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-        <div className="px-4 py-3 border-b border-neutral-200 bg-neutral-50">
-          <h2 className="text-sm font-semibold text-neutral-900">4. Stock Health — Low Stock vs Idle Stock</h2>
+      <div className="table-shell">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/80">
+          <h2 className="text-sm font-bold text-slate-900">4. Stock Health — Low Stock vs Idle Stock</h2>
         </div>
         <div className="p-4 overflow-x-auto max-h-80">
           <table className="w-full text-sm border-collapse">
             <thead>
-              <tr className="bg-[#1F2937] text-white text-left">
-                <th className="py-2 px-3 font-medium">SKU</th>
-                <th className="py-2 px-3 font-medium">Design</th>
-                <th className="py-2 px-3 font-medium text-right">Available</th>
-                <th className="py-2 px-3 font-medium text-right">Open Demand</th>
-                <th className="py-2 px-3 font-medium">Status</th>
+              <tr className="bg-slate-900 text-white text-left">
+                <th className="py-2.5 px-3 font-semibold">SKU</th>
+                <th className="py-2.5 px-3 font-semibold">Design</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Available</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Open Demand</th>
+                <th className="py-2.5 px-3 font-semibold">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200">

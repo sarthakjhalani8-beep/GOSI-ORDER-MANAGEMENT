@@ -331,23 +331,23 @@ export function CatalogView({
   return (
     <div className="space-y-5">
       {/* Toolbar */}
-      <div className="bg-white border border-neutral-200 rounded p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="surface-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
           <div className="relative flex-1 max-w-xs">
-            <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search Design ID, name, or SKU..."
-              className="w-full pl-9 pr-3 py-2 text-sm border border-neutral-300 rounded focus:outline-none focus:border-neutral-900"
+              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 bg-white"
             />
           </div>
 
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="px-3 py-2 text-sm border border-neutral-300 rounded bg-white focus:outline-none focus:border-neutral-900"
+            className="px-3 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-slate-900"
           >
             <option value="All">Category: All</option>
             {dynamicCategories.map((c) => (
@@ -360,7 +360,7 @@ export function CatalogView({
           <select
             value={sizeFilter}
             onChange={(e) => setSizeFilter(e.target.value)}
-            className="px-3 py-2 text-sm border border-neutral-300 rounded bg-white focus:outline-none focus:border-neutral-900"
+            className="px-3 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-slate-900"
           >
             <option value="All">Size: All</option>
             {dynamicSizes.map((sz) => (
@@ -373,7 +373,7 @@ export function CatalogView({
           <select
             value={finishFilter}
             onChange={(e) => setFinishFilter(e.target.value)}
-            className="px-3 py-2 text-sm border border-neutral-300 rounded bg-white focus:outline-none focus:border-neutral-900"
+            className="px-3 py-2 text-sm font-medium border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-slate-900"
           >
             <option value="All">Finish: All</option>
             {dynamicFinishes.map((f) => (
@@ -384,14 +384,14 @@ export function CatalogView({
           </select>
 
           {isAdmin && (
-            <div className="flex items-center gap-1 p-1 bg-neutral-100 rounded">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(['Active', 'Inactive', 'All'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 ${
-                    statusFilter === st ? 'bg-white text-neutral-900 border border-neutral-200' : 'text-neutral-600'
+                  className={`px-2.5 py-1 text-xs rounded-md whitespace-nowrap shrink-0 active:scale-[0.98] ${
+                    statusFilter === st ? 'bg-white text-slate-900 font-bold border border-slate-200 shadow-xs' : 'text-slate-600 font-medium'
                   }`}
                 >
                   {st}
@@ -420,7 +420,7 @@ export function CatalogView({
             <button
               type="button"
               onClick={() => excelInputRef.current?.click()}
-              className="px-3.5 py-2 text-sm font-medium text-neutral-900 bg-white border border-neutral-300 hover:bg-neutral-50 rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 text-sm font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-[0.98]"
             >
               <FileSpreadsheet className="w-4 h-4" />
               Upload Excel
@@ -428,7 +428,7 @@ export function CatalogView({
             <button
               type="button"
               onClick={openNewDesign}
-              className="px-4 py-2 text-sm font-medium text-white bg-neutral-900 hover:bg-neutral-800 rounded flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-4 py-2 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg flex items-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 active:scale-[0.98]"
             >
               <Plus className="w-4 h-4" />
               Add Design
@@ -457,22 +457,22 @@ export function CatalogView({
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="h-72 bg-white border border-neutral-200 rounded animate-pulse" />
+            <div key={n} className="h-72 bg-white border border-slate-200 rounded-xl animate-pulse" />
           ))}
         </div>
       ) : filteredDesigns.length === 0 ? (
-        <div className="bg-white border border-neutral-200 rounded p-10 text-center text-sm text-neutral-500">
+        <div className="surface-card p-10 text-center text-sm text-slate-500">
           No catalog designs match your current filter.
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-fade-up">
           {filteredDesigns.map((d) => (
             <div
               key={d.id}
               onClick={() => setSelectedDesign(d)}
-              className="bg-white border border-neutral-200 rounded overflow-hidden hover:border-neutral-400 transition-colors cursor-pointer flex flex-col"
+              className="group surface-card overflow-hidden hover:border-slate-400 hover:shadow-md hover:-translate-y-0.5 transition-all duration-150 cursor-pointer flex flex-col"
             >
-              <div className="aspect-square bg-neutral-100 border-b border-neutral-200 overflow-hidden relative">
+              <div className="aspect-square bg-slate-100 border-b border-slate-200 overflow-hidden relative">
                 <ProductImage
                   src={d.primaryPhoto}
                   alt={`${d.designCode} ${d.name}`}
@@ -484,34 +484,34 @@ export function CatalogView({
               <div className="p-3.5 flex-1 flex flex-col justify-between gap-2">
                 <div>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-mono text-xs font-semibold text-[#926314]">{d.designCode}</span>
-                    <span className="text-xs text-neutral-500">{d.category}</span>
+                    <span className="font-mono text-xs font-bold text-[#9A6B16]">{d.designCode}</span>
+                    <span className="text-xs font-medium text-slate-500">{d.category}</span>
                   </div>
-                  <h3 className="text-sm font-semibold text-neutral-900 mt-0.5 truncate">{d.name}</h3>
+                  <h3 className="text-sm font-bold text-slate-900 mt-0.5 truncate">{d.name}</h3>
 
                   {/* Clean unboxed metadata (Zero-Pill Discipline) */}
-                  <div className="mt-1.5 text-xs text-neutral-600 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                  <div className="mt-1.5 text-xs text-slate-600 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
                     <span>{d.variations.length} variations</span>
                     {d.inStockTotal > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-emerald-700 font-medium">In stock: {d.inStockTotal}</span>
+                        <span className="text-emerald-700 font-semibold">In stock: {d.inStockTotal}</span>
                       </>
                     )}
                     {d.status === 'Inactive' && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span className="text-red-700 font-medium">Inactive</span>
+                        <span className="text-red-700 font-semibold">Inactive</span>
                       </>
                     )}
                   </div>
 
                   {/* Admin-only On Order & Pending Demand */}
                   {isAdmin && (
-                    <div className="mt-1 text-xs text-neutral-500 flex items-center gap-1.5 tabular-nums">
-                      <span>On order: {d.onOrderTotal || 0}</span>
+                    <div className="mt-1 text-xs text-slate-500 flex items-center gap-1.5 tabular-nums">
+                      <span>On order: <strong className="text-slate-700">{d.onOrderTotal || 0}</strong></span>
                       <span aria-hidden="true">·</span>
-                      <span>Pending demand: {d.pendingDemandTotal || 0}</span>
+                      <span>Pending: <strong className="text-slate-700">{d.pendingDemandTotal || 0}</strong></span>
                     </div>
                   )}
                 </div>
@@ -523,7 +523,7 @@ export function CatalogView({
                       e.stopPropagation();
                       onAddToOrder(d);
                     }}
-                    className="mt-2 w-full py-1.5 px-3 text-xs font-medium text-neutral-900 bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 rounded transition-colors"
+                    className="mt-2 w-full py-1.5 px-3 text-xs font-semibold text-slate-900 bg-slate-100 hover:bg-slate-900 hover:text-white border border-slate-200 rounded-lg transition-colors active:scale-[0.98]"
                   >
                     Add to Order
                   </button>
@@ -536,18 +536,18 @@ export function CatalogView({
 
       {/* Design Detail & Variations Modal */}
       {selectedDesign && (
-        <div className="fixed inset-0 z-40 bg-black/50 flex items-center justify-center p-4" onClick={() => setSelectedDesign(null)}>
+        <div className="fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4 animate-backdrop-in" onClick={() => setSelectedDesign(null)}>
           <div
-            className="bg-white border border-neutral-200 rounded max-w-3xl w-full max-h-[90vh] overflow-y-auto"
+            className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto animate-modal-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between sticky top-0 bg-white z-10">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between sticky top-0 bg-white z-10">
               <div>
-                <div className="text-xs font-mono font-semibold text-[#926314]">
+                <div className="text-xs font-mono font-bold text-[#9A6B16]">
                   {selectedDesign.designCode} · {selectedDesign.category}
                   {selectedDesign.status === 'Inactive' ? ' · Inactive' : ''}
                 </div>
-                <h2 className="text-lg font-semibold text-neutral-900">{selectedDesign.name}</h2>
+                <h2 className="text-lg font-bold text-slate-900">{selectedDesign.name}</h2>
               </div>
               <div className="flex items-center gap-2">
                 {canManageCatalog && (
@@ -721,13 +721,13 @@ export function CatalogView({
 
       {/* Add / Edit Design Modal */}
       {showDesignModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-neutral-200 rounded max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5">
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-3 mb-4">
-              <h2 className="text-base font-semibold text-neutral-900">
+        <div className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4 animate-backdrop-in">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 animate-modal-in">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+              <h2 className="text-base font-bold text-slate-900">
                 {editingDesign ? `Edit Design ${editingDesign.designCode}` : 'New Catalog Design'}
               </h2>
-              <button type="button" onClick={() => setShowDesignModal(false)} className="p-1 text-neutral-500 hover:text-neutral-900">
+              <button type="button" onClick={() => setShowDesignModal(false)} className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -916,11 +916,11 @@ export function CatalogView({
 
       {/* Edit Single Variation Modal */}
       {editingVar && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-neutral-200 rounded max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
-              <h3 className="text-base font-semibold text-neutral-900">Edit Variation — {editingVar.sku}</h3>
-              <button type="button" onClick={() => setEditingVar(null)} className="p-1 text-neutral-500">
+        <div className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4 animate-backdrop-in">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-md w-full p-5 space-y-4 animate-modal-in">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="text-base font-bold text-slate-900">Edit Variation — {editingVar.sku}</h3>
+              <button type="button" onClick={() => setEditingVar(null)} className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg">
                 <X className="w-4 h-4" />
               </button>
             </div>

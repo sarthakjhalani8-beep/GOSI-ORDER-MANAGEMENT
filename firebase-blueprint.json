@@ -5,28 +5,11 @@
       "description": "Public workspace identity record for an authenticated user without PII.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "displayName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "role": {
-          "type": "string",
-          "enum": ["admin", "salesman"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "salesman"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
     },
@@ -35,158 +18,316 @@
       "description": "Owner-only PII profile storing verified user email.",
       "type": "object",
       "properties": {
-        "uid": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "email": {
-          "type": "string",
-          "format": "email",
-          "maxLength": 254
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Authenticated user's persisted sidebar order, expanded categories, and workspace view preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryOrder": { "type": "array" },
+        "itemOrder": { "type": "object" },
+        "expandedCategories": { "type": "object" },
+        "preferredRole": { "type": "string", "enum": ["admin", "salesman"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "categoryOrder", "itemOrder", "expandedCategories", "preferredRole", "updatedAt"]
     },
     "WipUploadBatch": {
       "title": "WipUploadBatch",
       "description": "Audit record of a confirmed Vendor WIP PDF stage update synced to cloud.",
       "type": "object",
       "properties": {
-        "batchId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "fileName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 180
-        },
-        "totalPages": {
-          "type": "integer"
-        },
-        "totalPdfRows": {
-          "type": "integer"
-        },
-        "totalPdfQty": {
-          "type": "integer"
-        },
-        "matchedSentWosCount": {
-          "type": "integer"
-        },
-        "updatedWoNumbers": {
-          "type": "array"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["confirmed"]
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "batchId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "totalPages": { "type": "integer" },
+        "totalPdfRows": { "type": "integer" },
+        "totalPdfQty": { "type": "integer" },
+        "matchedSentWosCount": { "type": "integer" },
+        "updatedWoNumbers": { "type": "array" },
+        "status": { "type": "string", "enum": ["confirmed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "batchId",
-        "ownerId",
-        "fileName",
-        "totalPages",
-        "totalPdfRows",
-        "totalPdfQty",
-        "matchedSentWosCount",
-        "updatedWoNumbers",
-        "status",
-        "createdAt",
-        "updatedAt"
+        "batchId", "ownerId", "fileName", "totalPages", "totalPdfRows",
+        "totalPdfQty", "matchedSentWosCount", "updatedWoNumbers", "status", "createdAt", "updatedAt"
       ]
+    },
+    "ClientRecord": {
+      "title": "ClientRecord",
+      "description": "Customer directory record synchronized across refreshes.",
+      "type": "object",
+      "properties": {
+        "clientKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientKey", "ownerId", "localId", "name", "phone", "createdAt", "updatedAt"]
     },
     "OrderRecord": {
       "title": "OrderRecord",
-      "description": "Customer order record tracking order date received in system, delivery target, client details, and item counts.",
+      "description": "Customer order header record synchronized across refreshes and devices.",
       "type": "object",
       "properties": {
-        "orderNumber": {
-          "type": "string",
-          "maxLength": 32,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "clientId": {
-          "type": "integer"
-        },
-        "clientName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "clientPhone": {
-          "type": "string",
-          "maxLength": 32
-        },
-        "orderDate": {
-          "type": "string",
-          "maxLength": 10
-        },
-        "deliveryDate": {
-          "type": "string",
-          "maxLength": 10
-        },
-        "notes": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "totalOrdered": {
-          "type": "integer"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["Open", "Completed", "Cancelled"]
-        },
-        "takenBy": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "orderNumber": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "clientId": { "type": "integer" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientPhone": { "type": "string", "maxLength": 32 },
+        "orderDate": { "type": "string", "maxLength": 10 },
+        "deliveryDate": { "type": "string", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "totalOrdered": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Open", "Completed", "Cancelled"] },
+        "cancelReason": { "type": "string", "maxLength": 500 },
+        "reopenReason": { "type": "string", "maxLength": 500 },
+        "takenBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "orderNumber",
-        "ownerId",
-        "clientId",
-        "clientName",
-        "clientPhone",
-        "orderDate",
-        "deliveryDate",
-        "notes",
-        "totalOrdered",
-        "status",
-        "takenBy",
-        "createdAt",
-        "updatedAt"
+        "orderNumber", "ownerId", "localId", "clientId", "clientName", "clientPhone",
+        "orderDate", "deliveryDate", "notes", "totalOrdered", "status", "cancelReason",
+        "reopenReason", "takenBy", "createdAt", "updatedAt"
+      ]
+    },
+    "OrderLineRecord": {
+      "title": "OrderLineRecord",
+      "description": "Individual variation line item belonging to an OrderRecord.",
+      "type": "object",
+      "properties": {
+        "lineKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "orderId": { "type": "integer" },
+        "variationId": { "type": "integer" },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "qtyOrdered": { "type": "integer" },
+        "qtyInWo": { "type": "integer" },
+        "qtyReady": { "type": "integer" },
+        "qtyDelivered": { "type": "integer" },
+        "qtyShortClosed": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "lineKey", "orderNumber", "ownerId", "localId", "orderId", "variationId",
+        "sku", "qtyOrdered", "qtyInWo", "qtyReady", "qtyDelivered", "qtyShortClosed", "createdAt", "updatedAt"
+      ]
+    },
+    "WorkOrderRecord": {
+      "title": "WorkOrderRecord",
+      "description": "Manufacturer Work Order header synchronized across refreshes.",
+      "type": "object",
+      "properties": {
+        "woNumber": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "manufacturerId": { "type": "integer" },
+        "manufacturerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "expectedDate": { "type": "string", "maxLength": 10 },
+        "sentDate": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "In Progress", "Partly Received", "Completed", "Cancelled"] },
+        "revision": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "belowMoqReason": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "woNumber", "ownerId", "localId", "manufacturerId", "manufacturerName", "expectedDate",
+        "sentDate", "status", "revision", "notes", "belowMoqReason", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "WorkOrderLineRecord": {
+      "title": "WorkOrderLineRecord",
+      "description": "Line item inside a WorkOrderRecord.",
+      "type": "object",
+      "properties": {
+        "lineKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "woNumber": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "woId": { "type": "integer" },
+        "variationId": { "type": "integer" },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "qtyDemand": { "type": "integer" },
+        "qtyFromStock": { "type": "integer" },
+        "qtyExtraMoq": { "type": "integer" },
+        "qtyToVendor": { "type": "integer" },
+        "qtyReceived": { "type": "integer" },
+        "qtyAccepted": { "type": "integer" },
+        "qtyRejected": { "type": "integer" },
+        "qtyAwaitingQc": { "type": "integer" },
+        "qtyUndistributed": { "type": "integer" },
+        "qtyShortClosed": { "type": "integer" },
+        "qtyWip": { "type": "integer" },
+        "wipPlanDate": { "type": "string", "maxLength": 32 },
+        "lastWipDate": { "type": "string", "maxLength": 32 },
+        "wipStage": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "lineKey", "woNumber", "ownerId", "localId", "woId", "variationId", "sku",
+        "qtyDemand", "qtyFromStock", "qtyExtraMoq", "qtyToVendor", "qtyReceived",
+        "qtyAccepted", "qtyRejected", "qtyAwaitingQc", "qtyUndistributed", "qtyShortClosed",
+        "qtyWip", "wipPlanDate", "lastWipDate", "wipStage", "notes", "createdAt", "updatedAt"
+      ]
+    },
+    "WoClientLinkRecord": {
+      "title": "WoClientLinkRecord",
+      "description": "Link mapping a WorkOrderLineRecord allocation back to a Client OrderLineRecord.",
+      "type": "object",
+      "properties": {
+        "linkKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "woNumber": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "woLineId": { "type": "integer" },
+        "orderLineId": { "type": "integer" },
+        "qtyLinked": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["linkKey", "woNumber", "ownerId", "localId", "woLineId", "orderLineId", "qtyLinked", "createdAt", "updatedAt"]
+    },
+    "WorkOrderReceiptRecord": {
+      "title": "WorkOrderReceiptRecord",
+      "description": "Goods receipt and QC record under a WorkOrderRecord.",
+      "type": "object",
+      "properties": {
+        "receiptKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "woNumber": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "woId": { "type": "integer" },
+        "woLineId": { "type": "integer" },
+        "variationId": { "type": "integer" },
+        "receiptDate": { "type": "string", "maxLength": 10 },
+        "challanNo": { "type": "string", "maxLength": 64 },
+        "qtyReceived": { "type": "integer" },
+        "qtyAccepted": { "type": "integer" },
+        "qtyRejected": { "type": "integer" },
+        "rejectReason": { "type": "string", "maxLength": 300 },
+        "qcStatus": { "type": "string", "enum": ["Completed", "Awaiting QC"] },
+        "receivedBy": { "type": "string", "maxLength": 120 },
+        "batchNo": { "type": "string", "maxLength": 64 },
+        "netWeight": { "type": "number" },
+        "grossWeight": { "type": "number" },
+        "karat": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "receiptKey", "woNumber", "ownerId", "localId", "woId", "woLineId", "variationId",
+        "receiptDate", "challanNo", "qtyReceived", "qtyAccepted", "qtyRejected", "rejectReason",
+        "qcStatus", "receivedBy", "batchNo", "netWeight", "grossWeight", "karat", "createdAt", "updatedAt"
+      ]
+    },
+    "DeliveryRecord": {
+      "title": "DeliveryRecord",
+      "description": "Completed customer delivery entry.",
+      "type": "object",
+      "properties": {
+        "deliveryKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "deliveryNoteNo": { "type": "string", "maxLength": 64 },
+        "orderId": { "type": "integer" },
+        "orderLineId": { "type": "integer" },
+        "variationId": { "type": "integer" },
+        "clientId": { "type": "integer" },
+        "qty": { "type": "integer" },
+        "deliveryDate": { "type": "string", "maxLength": 10 },
+        "courierNote": { "type": "string", "maxLength": 500 },
+        "deliveredBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "deliveryKey", "ownerId", "localId", "deliveryNoteNo", "orderId", "orderLineId",
+        "variationId", "clientId", "qty", "deliveryDate", "courierNote", "deliveredBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ManufacturerRecord": {
+      "title": "ManufacturerRecord",
+      "description": "Vendor/manufacturer configuration record.",
+      "type": "object",
+      "properties": {
+        "mfgKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "leadDays": { "type": "integer" },
+        "moqPerDesign": { "type": "integer" },
+        "active": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mfgKey", "ownerId", "localId", "name", "leadDays", "moqPerDesign", "active", "createdAt", "updatedAt"]
+    },
+    "CatalogDesignRecord": {
+      "title": "CatalogDesignRecord",
+      "description": "Catalog jewelry design metadata.",
+      "type": "object",
+      "properties": {
+        "designKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "designCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Active", "Inactive"] },
+        "photos": { "type": "array" },
+        "demandRemark": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "designKey", "ownerId", "localId", "designCode", "name", "category",
+        "description", "status", "photos", "demandRemark", "createdAt", "updatedAt"
+      ]
+    },
+    "CatalogVariationRecord": {
+      "title": "CatalogVariationRecord",
+      "description": "Catalog variation and inventory balance record.",
+      "type": "object",
+      "properties": {
+        "varKey": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "localId": { "type": "integer" },
+        "designId": { "type": "integer" },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "finish": { "type": "string", "maxLength": 64 },
+        "size": { "type": "string", "maxLength": 32 },
+        "karat": { "type": "string", "maxLength": 32 },
+        "approxWeight": { "type": "number" },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "onHand": { "type": "integer" },
+        "reserved": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "varKey", "ownerId", "localId", "designId", "sku", "finish", "size",
+        "karat", "approxWeight", "photoUrl", "onHand", "reserved", "createdAt", "updatedAt"
       ]
     }
   },
@@ -199,13 +340,57 @@
       "schema": { "$ref": "#/entities/UserPrivate" },
       "description": "Isolated owner-only PII subdocument."
     },
+    "/users/{userId}/private/preferences": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Owner-only persisted workspace preferences."
+    },
     "/wipBatches/{batchId}": {
       "schema": { "$ref": "#/entities/WipUploadBatch" },
       "description": "Vendor WIP PDF batch confirmations owned by the uploading authenticated user."
     },
+    "/clients/{clientKey}": {
+      "schema": { "$ref": "#/entities/ClientRecord" },
+      "description": "Persisted client records."
+    },
     "/orders/{orderNumber}": {
       "schema": { "$ref": "#/entities/OrderRecord" },
-      "description": "Customer order records tracking date received, delivery target, client details, and line totals."
+      "description": "Customer order headers."
+    },
+    "/orders/{orderNumber}/lines/{lineKey}": {
+      "schema": { "$ref": "#/entities/OrderLineRecord" },
+      "description": "Line items under a customer order."
+    },
+    "/workOrders/{woNumber}": {
+      "schema": { "$ref": "#/entities/WorkOrderRecord" },
+      "description": "Manufacturer Work Order headers."
+    },
+    "/workOrders/{woNumber}/lines/{lineKey}": {
+      "schema": { "$ref": "#/entities/WorkOrderLineRecord" },
+      "description": "Line items under a Work Order."
+    },
+    "/workOrders/{woNumber}/clientLinks/{linkKey}": {
+      "schema": { "$ref": "#/entities/WoClientLinkRecord" },
+      "description": "Allocations linking Work Order lines to Client Order lines."
+    },
+    "/workOrders/{woNumber}/receipts/{receiptKey}": {
+      "schema": { "$ref": "#/entities/WorkOrderReceiptRecord" },
+      "description": "Receipts and QC records under a Work Order."
+    },
+    "/deliveries/{deliveryKey}": {
+      "schema": { "$ref": "#/entities/DeliveryRecord" },
+      "description": "Customer delivery records."
+    },
+    "/manufacturers/{mfgKey}": {
+      "schema": { "$ref": "#/entities/ManufacturerRecord" },
+      "description": "Manufacturer / vendor settings records."
+    },
+    "/catalogDesigns/{designKey}": {
+      "schema": { "$ref": "#/entities/CatalogDesignRecord" },
+      "description": "Catalog design entries and demand remarks."
+    },
+    "/catalogVariations/{varKey}": {
+      "schema": { "$ref": "#/entities/CatalogVariationRecord" },
+      "description": "Catalog variations and stock counts."
     }
   }
 }

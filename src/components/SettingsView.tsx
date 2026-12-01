@@ -194,38 +194,38 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
   }
 
   if (loading) {
-    return <div className="bg-white border border-neutral-200 rounded p-8 text-center text-sm text-neutral-500">Loading settings...</div>;
+    return <div className="surface-card p-8 text-center text-sm text-slate-500">Loading settings...</div>;
   }
 
   return (
-    <div className="space-y-6">
-      {message && <div className="px-4 py-2.5 text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 rounded">{message}</div>}
-      {error && <div className="px-4 py-2.5 text-sm text-red-700 bg-red-50 border border-red-200 rounded">{error}</div>}
+    <div className="space-y-6 animate-fade-up">
+      {message && <div className="px-4 py-2.5 text-sm font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl">{message}</div>}
+      {error && <div className="px-4 py-2.5 text-sm font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl">{error}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* 1. Salesman Permissions */}
-        <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-          <div className="px-4 py-3 border-b border-neutral-200 bg-neutral-50">
-            <h2 className="text-sm font-semibold text-neutral-900">Salesman Permissions</h2>
-            <p className="text-xs text-neutral-500">Toggle what the Salesman login can see or do.</p>
+        <div className="table-shell">
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/80">
+            <h2 className="text-sm font-bold text-slate-900">Salesman Permissions</h2>
+            <p className="text-xs text-slate-500">Toggle what the Salesman login can see or do.</p>
           </div>
-          <div className="divide-y divide-neutral-200">
+          <div className="divide-y divide-slate-200/80">
             {PERMISSION_LABELS.map((item) => {
               const checked = item.adminOnly ? false : Boolean(permissions[item.key]);
               return (
                 <label
                   key={item.key}
-                  className={`px-4 py-2.5 flex items-center justify-between gap-4 text-sm ${
-                    item.adminOnly ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-neutral-50'
+                  className={`px-4 py-2.5 flex items-center justify-between gap-4 text-sm transition-colors ${
+                    item.adminOnly ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-50/80'
                   }`}
                 >
-                  <span className="text-neutral-800">{item.label}</span>
+                  <span className="text-slate-800 font-medium">{item.label}</span>
                   <input
                     type="checkbox"
                     disabled={item.adminOnly}
                     checked={checked}
                     onChange={() => togglePermission(item.key)}
-                    className="w-4 h-4 accent-neutral-900"
+                    className="w-4 h-4 accent-slate-900"
                   />
                 </label>
               );
@@ -235,47 +235,47 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
 
         <div className="space-y-6">
           {/* 2. Delivery Mode */}
-          <div className="bg-white border border-neutral-200 rounded p-4 space-y-3">
+          <div className="surface-card p-4 space-y-3">
             <div>
-              <h2 className="text-sm font-semibold text-neutral-900">Client Delivery Workflow</h2>
-              <p className="text-xs text-neutral-500">Choose Simple daily marking or Detailed Delivery Note with PDF.</p>
+              <h2 className="text-sm font-bold text-slate-900">Client Delivery Workflow</h2>
+              <p className="text-xs text-slate-500">Choose Simple daily marking or Detailed Delivery Note with PDF.</p>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => changeDeliveryMode('simple')}
-                className={`p-3 text-left border rounded ${
-                  deliveryMode === 'simple' ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 hover:bg-neutral-50'
+                className={`p-3 text-left border rounded-xl transition-all ${
+                  deliveryMode === 'simple' ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900 shadow-xs' : 'border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                <div className="text-sm font-semibold text-neutral-900">Simple (Default)</div>
-                <div className="text-xs text-neutral-500 mt-0.5">Quick &quot;Mark Delivered&quot; with qty and date</div>
+                <div className="text-sm font-bold text-slate-900">Simple (Default)</div>
+                <div className="text-xs text-slate-500 mt-0.5">Quick &quot;Mark Delivered&quot; with qty and date</div>
               </button>
               <button
                 type="button"
                 onClick={() => changeDeliveryMode('detailed')}
-                className={`p-3 text-left border rounded ${
-                  deliveryMode === 'detailed' ? 'border-neutral-900 bg-neutral-50' : 'border-neutral-200 hover:bg-neutral-50'
+                className={`p-3 text-left border rounded-xl transition-all ${
+                  deliveryMode === 'detailed' ? 'border-slate-900 bg-slate-50 ring-1 ring-slate-900 shadow-xs' : 'border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                <div className="text-sm font-semibold text-neutral-900">Detailed (Optional)</div>
-                <div className="text-xs text-neutral-500 mt-0.5">Courier/vehicle note + Delivery Note PDF</div>
+                <div className="text-sm font-bold text-slate-900">Detailed (Optional)</div>
+                <div className="text-xs text-slate-500 mt-0.5">Courier/vehicle note + Delivery Note PDF</div>
               </button>
             </div>
           </div>
 
           {/* 3. Manufacturers & MOQ */}
-          <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-            <div className="px-4 py-3 border-b border-neutral-200 bg-neutral-50">
-              <h2 className="text-sm font-semibold text-neutral-900">Manufacturers & MOQ</h2>
+          <div className="table-shell">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/80">
+              <h2 className="text-sm font-bold text-slate-900">Manufacturers & MOQ</h2>
             </div>
             <div className="p-4 space-y-3">
               <table className="w-full text-sm border-collapse">
                 <thead>
-                  <tr className="bg-[#1F2937] text-white text-left">
-                    <th className="py-2 px-3 font-medium">Name</th>
-                    <th className="py-2 px-3 font-medium text-right">Lead Days</th>
-                    <th className="py-2 px-3 font-medium text-right">MOQ / Design</th>
+                  <tr className="bg-slate-900 text-white text-left">
+                    <th className="py-2 px-3 font-semibold">Name</th>
+                    <th className="py-2 px-3 font-semibold text-right">Lead Days</th>
+                    <th className="py-2 px-3 font-semibold text-right">MOQ / Design</th>
                     <th className="py-2 px-3 text-right" />
                   </tr>
                 </thead>
@@ -346,12 +346,12 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
           </div>
 
           {/* 4. Backup & Full Excel Export */}
-          <div className="bg-white border border-neutral-200 rounded p-4 space-y-3">
+          <div className="surface-card p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-sm font-semibold text-neutral-900">Daily Automatic Backup & Data Export</h2>
-                <p className="text-xs text-neutral-500">
-                  Last daily snapshot: <span className="font-mono">{lastBackupAt ? lastBackupAt.replace('T', ' ').slice(0, 19) : 'Pending'}</span>
+                <h2 className="text-sm font-bold text-slate-900">Daily Automatic Backup & Data Export</h2>
+                <p className="text-xs text-slate-500">
+                  Last daily snapshot: <span className="font-mono font-semibold text-slate-700">{lastBackupAt ? lastBackupAt.replace('T', ' ').slice(0, 19) : 'Pending'}</span>
                   {backupFiles.length > 0 ? ` · ${backupFiles.length} snapshot(s) saved` : ''}
                 </p>
               </div>
@@ -360,7 +360,7 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
               <button
                 type="button"
                 onClick={() => downloadAuthFile('/api/backup/excel', `Gosi_Jewels_Full_Backup_${new Date().toISOString().slice(0, 10)}.xlsx`)}
-                className="px-4 py-2 text-xs font-medium text-white bg-neutral-900 hover:bg-neutral-800 rounded flex items-center gap-1.5"
+                className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shadow-xs active:scale-[0.98] flex items-center gap-1.5"
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 Download Full Backup Excel
@@ -368,7 +368,7 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
               <button
                 type="button"
                 onClick={triggerManualBackup}
-                className="px-4 py-2 text-xs font-medium border border-neutral-300 hover:bg-neutral-50 rounded flex items-center gap-1.5"
+                className="px-4 py-2 text-xs font-semibold border border-slate-300 hover:bg-slate-50 rounded-lg active:scale-[0.98] flex items-center gap-1.5"
               >
                 <Database className="w-4 h-4" />
                 Run Snapshot Now
@@ -379,19 +379,19 @@ export function SettingsView({ onSettingsUpdated }: SettingsViewProps) {
       </div>
 
       {/* 5. Users / Passwords */}
-      <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-        <div className="px-4 py-3 border-b border-neutral-200 bg-neutral-50">
-          <h2 className="text-sm font-semibold text-neutral-900">User Logins (Admin & Salesman)</h2>
+      <div className="table-shell">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/80">
+          <h2 className="text-sm font-bold text-slate-900">User Logins (Admin & Salesman)</h2>
         </div>
         <div className="p-4 space-y-4">
           <table className="w-full text-sm border-collapse">
             <thead>
-              <tr className="bg-[#1F2937] text-white text-left">
-                <th className="py-2 px-3 font-medium">Username</th>
-                <th className="py-2 px-3 font-medium">Display Name</th>
-                <th className="py-2 px-3 font-medium">Role</th>
-                <th className="py-2 px-3 font-medium">New Password</th>
-                <th className="py-2 px-3 text-right" />
+              <tr className="bg-slate-900 text-white text-left">
+                <th className="py-2.5 px-3 font-semibold">Username</th>
+                <th className="py-2.5 px-3 font-semibold">Display Name</th>
+                <th className="py-2.5 px-3 font-semibold">Role</th>
+                <th className="py-2.5 px-3 font-semibold">New Password</th>
+                <th className="py-2.5 px-3 text-right" />
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-200">

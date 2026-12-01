@@ -25,13 +25,23 @@ async function startServer() {
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('etag', false);
   app.use(express.json({ limit: '20mb' }));
 
   // Serve uploaded design images safely
   app.use('/uploads', express.static(UPLOAD_DIR, { fallthrough: true }));
 
-  // Mount API routes
-  app.use('/api', createApiRouter());
+  // Mount API routes with strict no-cache headers
+  app.use(
+    '/api',
+    (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      next();
+    },
+    createApiRouter(),
+  );
 
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');

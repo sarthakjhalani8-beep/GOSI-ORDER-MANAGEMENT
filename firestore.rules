@@ -60,6 +60,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll(['uid', 'categoryOrder', 'itemOrder', 'expandedCategories', 'preferredRole', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'categoryOrder', 'itemOrder', 'expandedCategories', 'preferredRole', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.categoryOrder is list
+        && data.categoryOrder.size() <= 20
+        && (data.categoryOrder.size() == 0 || (data.categoryOrder[0] is string && data.categoryOrder[0].size() <= 64))
+        && data.itemOrder is map
+        && data.itemOrder.size() <= 20
+        && data.expandedCategories is map
+        && data.expandedCategories.size() <= 20
+        && data.preferredRole in ['admin', 'salesman']
+        && data.updatedAt is timestamp;
+    }
+
     function isValidWipBatch(data, batchId) {
       return data.keys().hasAll([
           'batchId',
@@ -90,7 +106,6 @@ service cloud.firestore {
         && isValidId(data.batchId)
         && data.batchId == batchId
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
         && data.fileName is string
         && data.fileName.size() >= 1
         && data.fileName.size() <= 180
@@ -114,10 +129,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidClientRecord(data, clientKey) {
+      return data.keys().hasAll(['clientKey', 'ownerId', 'localId', 'name', 'phone', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['clientKey', 'ownerId', 'localId', 'name', 'phone', 'createdAt', 'updatedAt'])
+        && isValidId(data.clientKey)
+        && data.clientKey == clientKey
+        && isValidId(data.ownerId)
+        && data.localId is int
+        && data.localId >= 1
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 120
+        && data.phone is string
+        && data.phone.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidOrderRecord(data, orderNumber) {
       return data.keys().hasAll([
           'orderNumber',
           'ownerId',
+          'localId',
           'clientId',
           'clientName',
           'clientPhone',
@@ -126,6 +159,8 @@ service cloud.firestore {
           'notes',
           'totalOrdered',
           'status',
+          'cancelReason',
+          'reopenReason',
           'takenBy',
           'createdAt',
           'updatedAt'
@@ -133,6 +168,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'orderNumber',
           'ownerId',
+          'localId',
           'clientId',
           'clientName',
           'clientPhone',
@@ -141,6 +177,8 @@ service cloud.firestore {
           'notes',
           'totalOrdered',
           'status',
+          'cancelReason',
+          'reopenReason',
           'takenBy',
           'createdAt',
           'updatedAt'
@@ -148,7 +186,8 @@ service cloud.firestore {
         && isValidId(data.orderNumber)
         && data.orderNumber == orderNumber
         && isValidId(data.ownerId)
-        && data.ownerId == request.auth.uid
+        && data.localId is int
+        && data.localId >= 1
         && data.clientId is int
         && data.clientId >= 0
         && data.clientName is string
@@ -165,8 +204,487 @@ service cloud.firestore {
         && data.totalOrdered is int
         && data.totalOrdered >= 0
         && data.status in ['Open', 'Completed', 'Cancelled']
+        && data.cancelReason is string
+        && data.cancelReason.size() <= 500
+        && data.reopenReason is string
+        && data.reopenReason.size() <= 500
         && data.takenBy is string
         && data.takenBy.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrderLineRecord(data, lineKey, parentOrderNumber) {
+      return data.keys().hasAll([
+          'lineKey',
+          'orderNumber',
+          'ownerId',
+          'localId',
+          'orderId',
+          'variationId',
+          'sku',
+          'qtyOrdered',
+          'qtyInWo',
+          'qtyReady',
+          'qtyDelivered',
+          'qtyShortClosed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'lineKey',
+          'orderNumber',
+          'ownerId',
+          'localId',
+          'orderId',
+          'variationId',
+          'sku',
+          'qtyOrdered',
+          'qtyInWo',
+          'qtyReady',
+          'qtyDelivered',
+          'qtyShortClosed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.lineKey)
+        && data.lineKey == lineKey
+        && isValidId(data.orderNumber)
+        && data.orderNumber == parentOrderNumber
+        && isValidId(data.ownerId)
+        && data.localId is int
+        && data.localId >= 1
+        && data.orderId is int
+        && data.orderId >= 1
+        && data.variationId is int
+        && data.variationId >= 1
+        && data.sku is string
+        && data.sku.size() >= 1
+        && data.sku.size() <= 64
+        && data.qtyOrdered is int
+        && data.qtyOrdered >= 1
+        && data.qtyInWo is int
+        && data.qtyInWo >= 0
+        && data.qtyReady is int
+        && data.qtyReady >= 0
+        && data.qtyDelivered is int
+        && data.qtyDelivered >= 0
+        && data.qtyShortClosed is int
+        && data.qtyShortClosed >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkOrderRecord(data, woNumber) {
+      return data.keys().hasAll([
+          'woNumber',
+          'ownerId',
+          'localId',
+          'manufacturerId',
+          'manufacturerName',
+          'expectedDate',
+          'sentDate',
+          'status',
+          'revision',
+          'notes',
+          'belowMoqReason',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'woNumber',
+          'ownerId',
+          'localId',
+          'manufacturerId',
+          'manufacturerName',
+          'expectedDate',
+          'sentDate',
+          'status',
+          'revision',
+          'notes',
+          'belowMoqReason',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.woNumber)
+        && data.woNumber == woNumber
+        && isValidId(data.ownerId)
+        && data.localId is int
+        && data.localId >= 1
+        && data.manufacturerId is int
+        && data.manufacturerId >= 1
+        && data.manufacturerName is string
+        && data.manufacturerName.size() >= 1
+        && data.manufacturerName.size() <= 120
+        && data.expectedDate is string
+        && data.expectedDate.size() <= 10
+        && data.sentDate is string
+        && data.sentDate.size() <= 10
+        && data.status in ['Draft', 'Sent', 'In Progress', 'Partly Received', 'Completed', 'Cancelled']
+        && data.revision is int
+        && data.revision >= 1
+        && data.notes is string
+        && data.notes.size() <= 1000
+        && data.belowMoqReason is string
+        && data.belowMoqReason.size() <= 500
+        && data.createdBy is string
+        && data.createdBy.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkOrderLineRecord(data, lineKey, parentWoNumber) {
+      return data.keys().hasAll([
+          'lineKey',
+          'woNumber',
+          'ownerId',
+          'localId',
+          'woId',
+          'variationId',
+          'sku',
+          'qtyDemand',
+          'qtyFromStock',
+          'qtyExtraMoq',
+          'qtyToVendor',
+          'qtyReceived',
+          'qtyAccepted',
+          'qtyRejected',
+          'qtyAwaitingQc',
+          'qtyUndistributed',
+          'qtyShortClosed',
+          'qtyWip',
+          'wipPlanDate',
+          'lastWipDate',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'lineKey',
+          'woNumber',
+          'ownerId',
+          'localId',
+          'woId',
+          'variationId',
+          'sku',
+          'qtyDemand',
+          'qtyFromStock',
+          'qtyExtraMoq',
+          'qtyToVendor',
+          'qtyReceived',
+          'qtyAccepted',
+          'qtyRejected',
+          'qtyAwaitingQc',
+          'qtyUndistributed',
+          'qtyShortClosed',
+          'qtyWip',
+          'wipPlanDate',
+          'lastWipDate',
+          'wipStage',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.lineKey)
+        && data.lineKey == lineKey
+        && isValidId(data.woNumber)
+        && data.woNumber == parentWoNumber
+        && isValidId(data.ownerId)
+        && data.localId is int
+        && data.localId >= 1
+        && data.woId is int
+        && data.woId >= 1
+        && data.variationId is int
+        && data.variationId >= 1
+        && data.sku is string
+        && data.sku.size() >= 1
+        && data.sku.size() <= 64
+        && data.qtyDemand is int && data.qtyDemand >= 0
+        && data.qtyFromStock is int && data.qtyFromStock >= 0
+        && data.qtyExtraMoq is int && data.qtyExtraMoq >= 0
+        && data.qtyToVendor is int && data.qtyToVendor >= 0
+        && data.qtyReceived is int && data.qtyReceived >= 0
+        && data.qtyAccepted is int && data.qtyAccepted >= 0
+        && data.qtyRejected is int && data.qtyRejected >= 0
+        && data.qtyAwaitingQc is int && data.qtyAwaitingQc >= 0
+        && data.qtyUndistributed is int && data.qtyUndistributed >= 0
+        && data.qtyShortClosed is int && data.qtyShortClosed >= 0
+        && data.qtyWip is int && data.qtyWip >= 0
+        && data.wipPlanDate is string && data.wipPlanDate.size() <= 32
+        && data.lastWipDate is string && data.lastWipDate.size() <= 32
+        && (!('wipStage' in data) || (data.wipStage is string && data.wipStage.size() <= 64))
+        && data.notes is string && data.notes.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWoClientLinkRecord(data, linkKey, parentWoNumber) {
+      return data.keys().hasAll([
+          'linkKey',
+          'woNumber',
+          'ownerId',
+          'localId',
+          'woLineId',
+          'orderLineId',
+          'qtyLinked',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'linkKey',
+          'woNumber',
+          'ownerId',
+          'localId',
+          'woLineId',
+          'orderLineId',
+          'qtyLinked',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.linkKey)
+        && data.linkKey == linkKey
+        && isValidId(data.woNumber)
+        && data.woNumber == parentWoNumber
+        && isValidId(data.ownerId)
+        && data.localId is int && data.localId >= 1
+        && data.woLineId is int && data.woLineId >= 1
+        && data.orderLineId is int && data.orderLineId >= 1
+        && data.qtyLinked is int && data.qtyLinked >= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWoReceiptRecord(data, receiptKey, parentWoNumber) {
+      return data.keys().hasAll([
+          'receiptKey',
+          'woNumber',
+          'ownerId',
+          'localId',
+          'woId',
+          'woLineId',
+          'variationId',
+          'receiptDate',
+          'challanNo',
+          'qtyReceived',
+          'qtyAccepted',
+          'qtyRejected',
+          'rejectReason',
+          'qcStatus',
+          'receivedBy',
+          'batchNo',
+          'netWeight',
+          'grossWeight',
+          'karat',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'receiptKey',
+          'woNumber',
+          'ownerId',
+          'localId',
+          'woId',
+          'woLineId',
+          'variationId',
+          'receiptDate',
+          'challanNo',
+          'qtyReceived',
+          'qtyAccepted',
+          'qtyRejected',
+          'rejectReason',
+          'qcStatus',
+          'receivedBy',
+          'batchNo',
+          'netWeight',
+          'grossWeight',
+          'karat',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.receiptKey)
+        && data.receiptKey == receiptKey
+        && isValidId(data.woNumber)
+        && data.woNumber == parentWoNumber
+        && isValidId(data.ownerId)
+        && data.localId is int && data.localId >= 1
+        && data.woId is int && data.woId >= 1
+        && data.woLineId is int && data.woLineId >= 1
+        && data.variationId is int && data.variationId >= 1
+        && data.receiptDate is string && data.receiptDate.size() <= 10
+        && data.challanNo is string && data.challanNo.size() <= 64
+        && data.qtyReceived is int && data.qtyReceived >= 0
+        && data.qtyAccepted is int && data.qtyAccepted >= 0
+        && data.qtyRejected is int && data.qtyRejected >= 0
+        && data.rejectReason is string && data.rejectReason.size() <= 300
+        && data.qcStatus in ['Completed', 'Awaiting QC']
+        && data.receivedBy is string && data.receivedBy.size() <= 120
+        && data.batchNo is string && data.batchNo.size() <= 64
+        && data.netWeight is number && data.netWeight >= 0
+        && data.grossWeight is number && data.grossWeight >= 0
+        && data.karat is string && data.karat.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeliveryRecord(data, deliveryKey) {
+      return data.keys().hasAll([
+          'deliveryKey',
+          'ownerId',
+          'localId',
+          'deliveryNoteNo',
+          'orderId',
+          'orderLineId',
+          'variationId',
+          'clientId',
+          'qty',
+          'deliveryDate',
+          'courierNote',
+          'deliveredBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'deliveryKey',
+          'ownerId',
+          'localId',
+          'deliveryNoteNo',
+          'orderId',
+          'orderLineId',
+          'variationId',
+          'clientId',
+          'qty',
+          'deliveryDate',
+          'courierNote',
+          'deliveredBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.deliveryKey)
+        && data.deliveryKey == deliveryKey
+        && isValidId(data.ownerId)
+        && data.localId is int && data.localId >= 1
+        && data.deliveryNoteNo is string && data.deliveryNoteNo.size() <= 64
+        && data.orderId is int && data.orderId >= 1
+        && data.orderLineId is int && data.orderLineId >= 1
+        && data.variationId is int && data.variationId >= 1
+        && data.clientId is int && data.clientId >= 1
+        && data.qty is int && data.qty >= 1
+        && data.deliveryDate is string && data.deliveryDate.size() <= 10
+        && data.courierNote is string && data.courierNote.size() <= 500
+        && data.deliveredBy is string && data.deliveredBy.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidManufacturerRecord(data, mfgKey) {
+      return data.keys().hasAll(['mfgKey', 'ownerId', 'localId', 'name', 'leadDays', 'moqPerDesign', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['mfgKey', 'ownerId', 'localId', 'name', 'leadDays', 'moqPerDesign', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.mfgKey)
+        && data.mfgKey == mfgKey
+        && isValidId(data.ownerId)
+        && data.localId is int && data.localId >= 1
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.leadDays is int && data.leadDays >= 1
+        && data.moqPerDesign is int && data.moqPerDesign >= 1
+        && data.active is int && data.active >= 0 && data.active <= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogDesignRecord(data, designKey) {
+      return data.keys().hasAll([
+          'designKey',
+          'ownerId',
+          'localId',
+          'designCode',
+          'name',
+          'category',
+          'description',
+          'status',
+          'photos',
+          'demandRemark',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'designKey',
+          'ownerId',
+          'localId',
+          'designCode',
+          'name',
+          'category',
+          'description',
+          'status',
+          'photos',
+          'demandRemark',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.designKey)
+        && data.designKey == designKey
+        && isValidId(data.ownerId)
+        && data.localId is int && data.localId >= 1
+        && data.designCode is string && data.designCode.size() >= 1 && data.designCode.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.category is string && data.category.size() <= 64
+        && data.description is string && data.description.size() <= 1000
+        && data.status in ['Active', 'Inactive']
+        && data.photos is list
+        && data.photos.size() <= 10
+        && (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 500))
+        && data.demandRemark is string && data.demandRemark.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogVariationRecord(data, varKey) {
+      return data.keys().hasAll([
+          'varKey',
+          'ownerId',
+          'localId',
+          'designId',
+          'sku',
+          'finish',
+          'size',
+          'karat',
+          'approxWeight',
+          'photoUrl',
+          'onHand',
+          'reserved',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'varKey',
+          'ownerId',
+          'localId',
+          'designId',
+          'sku',
+          'finish',
+          'size',
+          'karat',
+          'approxWeight',
+          'photoUrl',
+          'onHand',
+          'reserved',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.varKey)
+        && data.varKey == varKey
+        && isValidId(data.ownerId)
+        && data.localId is int && data.localId >= 1
+        && data.designId is int && data.designId >= 1
+        && data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64
+        && data.finish is string && data.finish.size() <= 64
+        && data.size is string && data.size.size() <= 32
+        && data.karat is string && data.karat.size() <= 32
+        && data.approxWeight is number && data.approxWeight >= 0
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && data.onHand is int && data.onHand >= 0
+        && data.reserved is int && data.reserved >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -215,15 +733,31 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
         allow delete: if false;
       }
+
+      match /private/preferences {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
     }
 
     match /wipBatches/{batchId} {
       allow get: if isValidId(batchId)
         && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
-      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
       allow create: if isValidId(batchId)
         && isVerifiedUser()
         && isValidWipBatch(incoming(), batchId)
+        && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(batchId)
@@ -237,6 +771,29 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /clients/{clientKey} {
+      allow get: if isValidId(clientKey)
+        && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(clientKey)
+        && isVerifiedUser()
+        && isValidClientRecord(incoming(), clientKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(clientKey)
+        && isVerifiedUser()
+        && isValidClientRecord(incoming(), clientKey)
+        && incoming().clientKey == existing().clientKey
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isValidId(clientKey)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
     match /orders/{orderNumber} {
       allow get: if isValidId(orderNumber)
         && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
@@ -244,6 +801,7 @@ service cloud.firestore {
       allow create: if isValidId(orderNumber)
         && isVerifiedUser()
         && isValidOrderRecord(incoming(), orderNumber)
+        && incoming().ownerId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(orderNumber)
@@ -254,7 +812,300 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (isAdmin() || existing().ownerId == request.auth.uid);
-      allow delete: if false;
+      allow delete: if isValidId(orderNumber)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      match /lines/{lineKey} {
+        allow get: if isValidId(orderNumber)
+          && isValidId(lineKey)
+          && (
+            isAdmin() ||
+            (isVerifiedUser() && get(/databases/$(database)/documents/orders/$(orderNumber)).data.ownerId == request.auth.uid)
+          );
+        allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+        allow create: if isValidId(orderNumber)
+          && isValidId(lineKey)
+          && isVerifiedUser()
+          && isValidOrderLineRecord(incoming(), lineKey, orderNumber)
+          && incoming().ownerId == request.auth.uid
+          && (isAdmin() || get(/databases/$(database)/documents/orders/$(orderNumber)).data.ownerId == request.auth.uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(orderNumber)
+          && isValidId(lineKey)
+          && isVerifiedUser()
+          && isValidOrderLineRecord(incoming(), lineKey, orderNumber)
+          && incoming().lineKey == existing().lineKey
+          && incoming().orderNumber == existing().orderNumber
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/orders/$(orderNumber)).data.ownerId == request.auth.uid
+            )
+          );
+        allow delete: if isValidId(orderNumber)
+          && isValidId(lineKey)
+          && isVerifiedUser()
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/orders/$(orderNumber)).data.ownerId == request.auth.uid
+            )
+          );
+      }
+    }
+
+    match /workOrders/{woNumber} {
+      allow get: if isValidId(woNumber)
+        && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(woNumber)
+        && isVerifiedUser()
+        && isValidWorkOrderRecord(incoming(), woNumber)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(woNumber)
+        && isVerifiedUser()
+        && isValidWorkOrderRecord(incoming(), woNumber)
+        && incoming().woNumber == existing().woNumber
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isValidId(woNumber)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+
+      match /lines/{lineKey} {
+        allow get: if isValidId(woNumber)
+          && isValidId(lineKey)
+          && (
+            isAdmin() ||
+            (isVerifiedUser() && get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid)
+          );
+        allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+        allow create: if isValidId(woNumber)
+          && isValidId(lineKey)
+          && isVerifiedUser()
+          && isValidWorkOrderLineRecord(incoming(), lineKey, woNumber)
+          && incoming().ownerId == request.auth.uid
+          && (isAdmin() || get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(woNumber)
+          && isValidId(lineKey)
+          && isVerifiedUser()
+          && isValidWorkOrderLineRecord(incoming(), lineKey, woNumber)
+          && incoming().lineKey == existing().lineKey
+          && incoming().woNumber == existing().woNumber
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid
+            )
+          );
+        allow delete: if isValidId(woNumber)
+          && isValidId(lineKey)
+          && isVerifiedUser()
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid
+            )
+          );
+      }
+
+      match /clientLinks/{linkKey} {
+        allow get: if isValidId(woNumber)
+          && isValidId(linkKey)
+          && (
+            isAdmin() ||
+            (isVerifiedUser() && get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid)
+          );
+        allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+        allow create: if isValidId(woNumber)
+          && isValidId(linkKey)
+          && isVerifiedUser()
+          && isValidWoClientLinkRecord(incoming(), linkKey, woNumber)
+          && incoming().ownerId == request.auth.uid
+          && (isAdmin() || get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(woNumber)
+          && isValidId(linkKey)
+          && isVerifiedUser()
+          && isValidWoClientLinkRecord(incoming(), linkKey, woNumber)
+          && incoming().linkKey == existing().linkKey
+          && incoming().woNumber == existing().woNumber
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid
+            )
+          );
+        allow delete: if isValidId(woNumber)
+          && isValidId(linkKey)
+          && isVerifiedUser()
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid
+            )
+          );
+      }
+
+      match /receipts/{receiptKey} {
+        allow get: if isValidId(woNumber)
+          && isValidId(receiptKey)
+          && (
+            isAdmin() ||
+            (isVerifiedUser() && get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid)
+          );
+        allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+        allow create: if isValidId(woNumber)
+          && isValidId(receiptKey)
+          && isVerifiedUser()
+          && isValidWoReceiptRecord(incoming(), receiptKey, woNumber)
+          && incoming().ownerId == request.auth.uid
+          && (isAdmin() || get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(woNumber)
+          && isValidId(receiptKey)
+          && isVerifiedUser()
+          && isValidWoReceiptRecord(incoming(), receiptKey, woNumber)
+          && incoming().receiptKey == existing().receiptKey
+          && incoming().woNumber == existing().woNumber
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid
+            )
+          );
+        allow delete: if isValidId(woNumber)
+          && isValidId(receiptKey)
+          && isVerifiedUser()
+          && (
+            isAdmin() ||
+            (
+              existing().ownerId == request.auth.uid &&
+              get(/databases/$(database)/documents/workOrders/$(woNumber)).data.ownerId == request.auth.uid
+            )
+          );
+      }
+    }
+
+    match /deliveries/{deliveryKey} {
+      allow get: if isValidId(deliveryKey)
+        && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(deliveryKey)
+        && isVerifiedUser()
+        && isValidDeliveryRecord(incoming(), deliveryKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(deliveryKey)
+        && isVerifiedUser()
+        && isValidDeliveryRecord(incoming(), deliveryKey)
+        && incoming().deliveryKey == existing().deliveryKey
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isValidId(deliveryKey)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    match /manufacturers/{mfgKey} {
+      allow get: if isValidId(mfgKey)
+        && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(mfgKey)
+        && isVerifiedUser()
+        && isValidManufacturerRecord(incoming(), mfgKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mfgKey)
+        && isVerifiedUser()
+        && isValidManufacturerRecord(incoming(), mfgKey)
+        && incoming().mfgKey == existing().mfgKey
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isValidId(mfgKey)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    match /catalogDesigns/{designKey} {
+      allow get: if isValidId(designKey)
+        && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(designKey)
+        && isVerifiedUser()
+        && isValidCatalogDesignRecord(incoming(), designKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(designKey)
+        && isVerifiedUser()
+        && isValidCatalogDesignRecord(incoming(), designKey)
+        && incoming().designKey == existing().designKey
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isValidId(designKey)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    match /catalogVariations/{varKey} {
+      allow get: if isValidId(varKey)
+        && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(varKey)
+        && isVerifiedUser()
+        && isValidCatalogVariationRecord(incoming(), varKey)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(varKey)
+        && isVerifiedUser()
+        && isValidCatalogVariationRecord(incoming(), varKey)
+        && incoming().varKey == existing().varKey
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isValidId(varKey)
+        && isVerifiedUser()
+        && (isAdmin() || existing().ownerId == request.auth.uid);
     }
   }
 }

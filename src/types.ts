@@ -98,18 +98,30 @@ export interface OrderItem {
   lines: OrderLineItem[];
 }
 
+export interface DemandWoRef {
+  woNumber: string;
+  manufacturerName: string;
+  woStatus: string;
+}
+
 export interface DemandClientDetail {
+  orderId?: number;
   clientId: number;
   clientName: string;
   orderNumber: string;
   orderLineId: number;
+  orderDate?: string;
   qty: number;
+  assigned?: number;
   unassigned: number;
   deliveryDate: string;
+  variationId?: number;
   sku: string;
   finish: string;
   size: string;
   karat: string;
+  weight?: number;
+  linkedWos?: DemandWoRef[];
 }
 
 export interface DemandVariationRow {
@@ -120,10 +132,14 @@ export interface DemandVariationRow {
   karat: string;
   photoUrl: string;
   qty: number;
+  assigned?: number;
+  weight?: number;
   clientsCount: number;
   unassigned: number;
   stockAvailable: number;
   toArrange: number;
+  earliestDeliveryDate?: string;
+  linkedWos?: DemandWoRef[];
   clientDetails: DemandClientDetail[];
 }
 
@@ -134,11 +150,15 @@ export interface DemandDesignRow {
   category?: string;
   photoUrl: string;
   qty: number;
+  assigned?: number;
+  weight?: number;
   clientsCount: number;
   unassigned: number;
   stockAvailable: number;
   toArrange: number;
+  earliestDeliveryDate?: string;
   remark: string;
+  linkedWos?: DemandWoRef[];
   variations: DemandVariationRow[];
   clientDetails: DemandClientDetail[];
 }
@@ -167,6 +187,7 @@ export interface AssignPoolLine {
   orderLineId: number;
   orderId: number;
   orderNumber: string;
+  orderDate?: string;
   deliveryDate: string;
   clientId: number;
   clientName: string;
@@ -180,6 +201,7 @@ export interface AssignPoolLine {
   designId: number;
   designCode: string;
   designName: string;
+  category?: string;
   qtyUnassigned: number;
 }
 
@@ -191,6 +213,7 @@ export interface WorkOrderLineItem {
   designId: number;
   designCode: string;
   designName: string;
+  category?: string;
   finish: string;
   size: string;
   karat: string;
@@ -206,6 +229,10 @@ export interface WorkOrderLineItem {
   qtyUndistributed: number;
   qtyShortClosed: number;
   qtyPending: number;
+  qtyWip: number;
+  wipPlanDate: string;
+  lastWipDate: string;
+  wipStage: string;
   notes: string;
   clients: Array<{ wo_line_id: number; qty_linked: number; order_number: string; client_name: string }>;
   approxWeight?: number;
@@ -232,6 +259,7 @@ export interface WorkOrderItem {
   woNumber: string;
   manufacturerId: number;
   manufacturerName: string;
+  assignDate: string;
   expectedDate: string;
   sentDate: string;
   status: string;
@@ -247,6 +275,7 @@ export interface WorkOrderItem {
   awaitingQc: number;
   pending: number;
   undistributed: number;
+  wipTotal: number;
   isLate: boolean;
   lines: WorkOrderLineItem[];
   receipts: WorkOrderReceipt[];
@@ -330,10 +359,11 @@ export interface InventoryItem {
 export interface DashboardData {
   cards: {
     todayOrders: number;
-    lateOrders: number;
-    stockAvailable: number;
+    totalPending: number;
+    totalWip: number;
     unassignedWeight?: number;
   };
+  categories?: string[];
   materialBreakdown: Array<{
     stage: string;
     pieces: number;

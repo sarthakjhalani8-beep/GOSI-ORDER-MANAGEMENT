@@ -243,6 +243,7 @@ export function initSchema() {
     "ALTER TABLE work_order_lines ADD COLUMN qty_wip INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE work_order_lines ADD COLUMN wip_plan_date TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE work_order_lines ADD COLUMN last_wip_date TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE work_order_lines ADD COLUMN wip_stage TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE wo_receipts ADD COLUMN batch_no TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE wo_receipts ADD COLUMN net_weight REAL NOT NULL DEFAULT 0",
     "ALTER TABLE wo_receipts ADD COLUMN gross_weight REAL NOT NULL DEFAULT 0",
@@ -332,10 +333,760 @@ export function buildSku(designCode: string, karat: string, finish: string, size
   return parts.join('-');
 }
 
-function addDaysIso(baseDateStr: string, days: number): string {
-  const d = new Date(baseDateStr + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+export interface WorkspaceSnapshot {
+  version: number;
+  updatedAt: string;
+  designs: Array<Record<string, unknown>>;
+  variations: Array<Record<string, unknown>>;
+  clients: Array<Record<string, unknown>>;
+  orders: Array<Record<string, unknown>>;
+  order_lines: Array<Record<string, unknown>>;
+  demand_remarks: Array<Record<string, unknown>>;
+  work_orders: Array<Record<string, unknown>>;
+  work_order_lines: Array<Record<string, unknown>>;
+  wo_client_links: Array<Record<string, unknown>>;
+  wo_receipts: Array<Record<string, unknown>>;
+  deliveries: Array<Record<string, unknown>>;
+  manufacturers: Array<Record<string, unknown>>;
+  settings: Array<Record<string, unknown>>;
+}
+
+export const LATEST_SNAPSHOT_FILE = path.join(BACKUP_DIR, 'latest_workspace.json');
+
+export function exportWorkspaceSnapshot(): WorkspaceSnapshot {
+  return {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    designs: db.prepare('SELECT * FROM designs ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    variations: db.prepare('SELECT * FROM variations ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    clients: db.prepare('SELECT * FROM clients ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    orders: db.prepare('SELECT * FROM orders ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    order_lines: db.prepare('SELECT * FROM order_lines ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    demand_remarks: db.prepare('SELECT * FROM demand_remarks ORDER BY design_id ASC').all() as Array<Record<string, unknown>>,
+    work_orders: db.prepare('SELECT * FROM work_orders ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    work_order_lines: db.prepare('SELECT * FROM work_order_lines ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    wo_client_links: db.prepare('SELECT * FROM wo_client_links ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    wo_receipts: db.prepare('SELECT * FROM wo_receipts ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    deliveries: db.prepare('SELECT * FROM deliveries ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    manufacturers: db.prepare('SELECT * FROM manufacturers ORDER BY id ASC').all() as Array<Record<string, unknown>>,
+    settings: db.prepare('SELECT * FROM settings ORDER BY key ASC').all() as Array<Record<string, unknown>>,
+  };
+}
+
+export function checkpointAndSnapshot(): WorkspaceSnapshot {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    // Non-fatal WAL checkpoint
+  }
+  const snap = exportWorkspaceSnapshot();
+  try {
+    const tmpFile = `${LATEST_SNAPSHOT_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(snap, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, LATEST_SNAPSHOT_FILE);
+  } catch {
+    // Non-fatal snapshot write
+  }
+  return snap;
+}
+
+export function getWorkspaceCounts() {
+  const count = (tbl: string) => (db.prepare(`SELECT COUNT(*) as cnt FROM ${tbl}`).get() as { cnt: number }).cnt;
+  return {
+    designs: count('designs'),
+    variations: count('variations'),
+    clients: count('clients'),
+    orders: count('orders'),
+    orderLines: count('order_lines'),
+    workOrders: count('work_orders'),
+    workOrderLines: count('work_order_lines'),
+    deliveries: count('deliveries'),
+    manufacturers: count('manufacturers'),
+  };
+}
+
+function resetSqliteSequences() {
+  const tables = [
+    'manufacturers',
+    'designs',
+    'variations',
+    'clients',
+    'orders',
+    'order_lines',
+    'work_orders',
+    'work_order_lines',
+    'wo_client_links',
+    'wo_receipts',
+    'deliveries',
+  ];
+  for (const tbl of tables) {
+    try {
+      const row = db.prepare(`SELECT COALESCE(MAX(id), 0) as max_id FROM ${tbl}`).get() as { max_id: number };
+      const existing = db.prepare('SELECT name FROM sqlite_sequence WHERE name = ?').get(tbl) as { name: string } | undefined;
+      if (existing) {
+        db.prepare('UPDATE sqlite_sequence SET seq = ? WHERE name = ?').run(row.max_id, tbl);
+      } else if (row.max_id > 0) {
+        db.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(tbl, row.max_id);
+      }
+    } catch {
+      // Ignore if sqlite_sequence is not yet populated
+    }
+  }
+}
+
+export function hydrateDatabaseFromSnapshot(
+  rawState: Partial<WorkspaceSnapshot> | null | undefined,
+  options: { mode?: 'if_empty' | 'merge' } = {}
+): { hydrated: boolean; reason?: string; counts: ReturnType<typeof getWorkspaceCounts> } {
+  const mode = options.mode === 'merge' ? 'merge' : 'if_empty';
+  if (!rawState || typeof rawState !== 'object') {
+    return { hydrated: false, reason: 'empty_payload', counts: getWorkspaceCounts() };
+  }
+
+  const ordersArr = Array.isArray(rawState.orders) ? rawState.orders : [];
+  const orderLinesArr = Array.isArray(rawState.order_lines) ? rawState.order_lines : [];
+  const clientsArr = Array.isArray(rawState.clients) ? rawState.clients : [];
+  const designsArr = Array.isArray(rawState.designs) ? rawState.designs : [];
+  const variationsArr = Array.isArray(rawState.variations) ? rawState.variations : [];
+  const demandRemarksArr = Array.isArray(rawState.demand_remarks) ? rawState.demand_remarks : [];
+  const workOrdersArr = Array.isArray(rawState.work_orders) ? rawState.work_orders : [];
+  const woLinesArr = Array.isArray(rawState.work_order_lines) ? rawState.work_order_lines : [];
+  const woLinksArr = Array.isArray(rawState.wo_client_links) ? rawState.wo_client_links : [];
+  const woReceiptsArr = Array.isArray(rawState.wo_receipts) ? rawState.wo_receipts : [];
+  const deliveriesArr = Array.isArray(rawState.deliveries) ? rawState.deliveries : [];
+  const mfgsArr = Array.isArray(rawState.manufacturers) ? rawState.manufacturers : [];
+
+  const hasIncomingOperationalData =
+    ordersArr.length > 0 ||
+    workOrdersArr.length > 0 ||
+    deliveriesArr.length > 0 ||
+    clientsArr.length > 4 ||
+    designsArr.length > 0 ||
+    variationsArr.some((v) => Number(v.on_hand) > 0);
+
+  if (!hasIncomingOperationalData) {
+    return { hydrated: false, reason: 'nothing_to_restore', counts: getWorkspaceCounts() };
+  }
+
+  const outcome = runInTransaction(() => {
+    if (mode === 'if_empty') {
+      const localOrders = (db.prepare('SELECT COUNT(*) as cnt FROM orders').get() as { cnt: number }).cnt;
+      const localWos = (db.prepare('SELECT COUNT(*) as cnt FROM work_orders').get() as { cnt: number }).cnt;
+      const localDeliveries = (db.prepare('SELECT COUNT(*) as cnt FROM deliveries').get() as { cnt: number }).cnt;
+      if (localOrders > 0 || localWos > 0 || localDeliveries > 0) {
+        return { hydrated: false, reason: 'local_non_empty' };
+      }
+    }
+
+    const now = new Date().toISOString();
+    const mfgIdMap = new Map<number, number>();
+    const clientIdMap = new Map<number, number>();
+    const designIdMap = new Map<number, number>();
+    const variationIdMap = new Map<number, number>();
+    const orderIdMap = new Map<number, number>();
+    const orderLineIdMap = new Map<number, number>();
+    const woIdMap = new Map<number, number>();
+    const woLineIdMap = new Map<number, number>();
+
+    // 1. Manufacturers
+    for (const rawM of mfgsArr) {
+      const oldId = Number(rawM.id) || 0;
+      const name = String(rawM.name || '').trim();
+      if (!name) continue;
+      const leadDays = Math.max(1, Math.floor(Number(rawM.lead_days) || 10));
+      const moq = Math.max(1, Math.floor(Number(rawM.moq_per_design) || 1));
+      const active = rawM.active === 0 ? 0 : 1;
+
+      const byName = db.prepare('SELECT id FROM manufacturers WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))').get(name) as
+        | { id: number }
+        | undefined;
+      if (byName) {
+        db.prepare('UPDATE manufacturers SET lead_days = ?, moq_per_design = ?, active = ? WHERE id = ?').run(
+          leadDays,
+          moq,
+          active,
+          byName.id
+        );
+        if (oldId > 0) mfgIdMap.set(oldId, byName.id);
+      } else {
+        const idFree = oldId > 0 && !db.prepare('SELECT id FROM manufacturers WHERE id = ?').get(oldId);
+        let newId: number;
+        if (idFree) {
+          db.prepare('INSERT INTO manufacturers (id, name, lead_days, moq_per_design, active) VALUES (?, ?, ?, ?, ?)').run(
+            oldId,
+            name,
+            leadDays,
+            moq,
+            active
+          );
+          newId = oldId;
+        } else {
+          const r = db
+            .prepare('INSERT INTO manufacturers (name, lead_days, moq_per_design, active) VALUES (?, ?, ?, ?)')
+            .run(name, leadDays, moq, active);
+          newId = Number(r.lastInsertRowid);
+        }
+        if (oldId > 0) mfgIdMap.set(oldId, newId);
+      }
+    }
+
+    const fallbackMfgRow = db.prepare('SELECT id FROM manufacturers ORDER BY id ASC LIMIT 1').get() as
+      | { id: number }
+      | undefined;
+    const ensureFallbackMfg = () => {
+      if (fallbackMfgRow) return fallbackMfgRow.id;
+      const r = db.prepare('INSERT INTO manufacturers (name, lead_days, moq_per_design, active) VALUES (?, 7, 1, 1)').run('Own Factory');
+      return Number(r.lastInsertRowid);
+    };
+
+    // 2. Clients
+    for (const rawC of clientsArr) {
+      const oldId = Number(rawC.id) || 0;
+      const name = String(rawC.name || '').trim();
+      const phone = String(rawC.phone || '').trim();
+      const createdAt = String(rawC.created_at || now);
+      if (!name) continue;
+
+      const byMatch = db
+        .prepare('SELECT id FROM clients WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND TRIM(phone) = TRIM(?)')
+        .get(name, phone) as { id: number } | undefined;
+      if (byMatch) {
+        if (oldId > 0) clientIdMap.set(oldId, byMatch.id);
+      } else {
+        const byId = oldId > 0 ? (db.prepare('SELECT id, name, phone FROM clients WHERE id = ?').get(oldId) as { id: number; name: string; phone: string } | undefined) : undefined;
+        let newId: number;
+        if (oldId > 0 && !byId) {
+          db.prepare('INSERT INTO clients (id, name, phone, created_at) VALUES (?, ?, ?, ?)').run(oldId, name, phone, createdAt);
+          newId = oldId;
+        } else {
+          const r = db.prepare('INSERT INTO clients (name, phone, created_at) VALUES (?, ?, ?)').run(name, phone, createdAt);
+          newId = Number(r.lastInsertRowid);
+        }
+        if (oldId > 0) clientIdMap.set(oldId, newId);
+      }
+    }
+
+    // 3. Designs
+    for (const rawD of designsArr) {
+      const oldId = Number(rawD.id) || 0;
+      const designCode = String(rawD.design_code || '').trim().toUpperCase();
+      if (!designCode) continue;
+      const name = String(rawD.name || `Design ${designCode}`).trim();
+      const category = String(rawD.category || 'Pendant').trim();
+      const description = String(rawD.description || '').trim();
+      const status = rawD.status === 'Inactive' ? 'Inactive' : 'Active';
+      const photosJson =
+        typeof rawD.photos_json === 'string'
+          ? rawD.photos_json
+          : JSON.stringify(Array.isArray(rawD.photos) ? rawD.photos : []);
+      const createdAt = String(rawD.created_at || now);
+
+      const byCode = db
+        .prepare('SELECT id FROM designs WHERE UPPER(TRIM(design_code)) = ?')
+        .get(designCode) as { id: number } | undefined;
+      if (byCode) {
+        db.prepare('UPDATE designs SET name = ?, category = ?, description = ?, status = ?, photos_json = ? WHERE id = ?').run(
+          name,
+          category,
+          description,
+          status,
+          photosJson,
+          byCode.id
+        );
+        if (oldId > 0) designIdMap.set(oldId, byCode.id);
+      } else {
+        const idFree = oldId > 0 && !db.prepare('SELECT id FROM designs WHERE id = ?').get(oldId);
+        let newId: number;
+        if (idFree) {
+          db.prepare(
+            'INSERT INTO designs (id, design_code, name, category, description, status, photos_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(oldId, designCode, name, category, description, status, photosJson, createdAt);
+          newId = oldId;
+        } else {
+          const r = db
+            .prepare(
+              'INSERT INTO designs (design_code, name, category, description, status, photos_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+            )
+            .run(designCode, name, category, description, status, photosJson, createdAt);
+          newId = Number(r.lastInsertRowid);
+        }
+        if (oldId > 0) designIdMap.set(oldId, newId);
+      }
+    }
+
+    // 4. Variations
+    for (const rawV of variationsArr) {
+      const oldId = Number(rawV.id) || 0;
+      const oldDesignId = Number(rawV.design_id) || 0;
+      const targetDesignId = designIdMap.get(oldDesignId) || oldDesignId;
+      const sku = String(rawV.sku || '').trim().toUpperCase();
+      if (!sku || !targetDesignId) continue;
+      const designExists = db.prepare('SELECT id FROM designs WHERE id = ?').get(targetDesignId);
+      if (!designExists) continue;
+
+      const finish = String(rawV.finish || 'Yellow').trim();
+      const size = String(rawV.size || 'STD').trim();
+      const karat = String(rawV.karat || '').trim();
+      const approxWeight = Number(rawV.approx_weight) || 0;
+      const photoUrl = String(rawV.photo_url || '').trim();
+      const onHand = Math.max(0, Math.floor(Number(rawV.on_hand) || 0));
+      const reserved = Math.max(0, Math.floor(Number(rawV.reserved) || 0));
+      const createdAt = String(rawV.created_at || now);
+
+      const bySku = db.prepare('SELECT id FROM variations WHERE UPPER(TRIM(sku)) = ?').get(sku) as { id: number } | undefined;
+      if (bySku) {
+        db.prepare(
+          'UPDATE variations SET finish = ?, size = ?, karat = ?, approx_weight = ?, photo_url = ?, on_hand = ?, reserved = ? WHERE id = ?'
+        ).run(finish, size, karat, approxWeight, photoUrl, onHand, reserved, bySku.id);
+        if (oldId > 0) variationIdMap.set(oldId, bySku.id);
+      } else {
+        const idFree = oldId > 0 && !db.prepare('SELECT id FROM variations WHERE id = ?').get(oldId);
+        let newId: number;
+        if (idFree) {
+          db.prepare(
+            'INSERT INTO variations (id, design_id, sku, finish, size, karat, approx_weight, photo_url, on_hand, reserved, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          ).run(oldId, targetDesignId, sku, finish, size, karat, approxWeight, photoUrl, onHand, reserved, createdAt);
+          newId = oldId;
+        } else {
+          const r = db
+            .prepare(
+              'INSERT INTO variations (design_id, sku, finish, size, karat, approx_weight, photo_url, on_hand, reserved, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+            .run(targetDesignId, sku, finish, size, karat, approxWeight, photoUrl, onHand, reserved, createdAt);
+          newId = Number(r.lastInsertRowid);
+        }
+        if (oldId > 0) variationIdMap.set(oldId, newId);
+      }
+    }
+
+    // 5. Demand Remarks
+    for (const rawDr of demandRemarksArr) {
+      const oldDesignId = Number(rawDr.design_id) || 0;
+      const targetDesignId = designIdMap.get(oldDesignId) || oldDesignId;
+      if (!targetDesignId || !db.prepare('SELECT id FROM designs WHERE id = ?').get(targetDesignId)) continue;
+      db.prepare(
+        `INSERT INTO demand_remarks (design_id, remark, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(design_id) DO UPDATE SET remark = excluded.remark, updated_at = excluded.updated_at`
+      ).run(targetDesignId, String(rawDr.remark || ''), String(rawDr.updated_at || now));
+    }
+
+    // 6. Orders
+    for (const rawO of ordersArr) {
+      const oldId = Number(rawO.id) || 0;
+      const orderNumber = String(rawO.order_number || '').trim();
+      if (!orderNumber) continue;
+
+      const existing = db.prepare('SELECT id FROM orders WHERE order_number = ?').get(orderNumber) as { id: number } | undefined;
+      if (existing) {
+        if (oldId > 0) orderIdMap.set(oldId, existing.id);
+        continue;
+      }
+
+      const oldClientId = Number(rawO.client_id) || 0;
+      let targetClientId = clientIdMap.get(oldClientId);
+      if (!targetClientId && db.prepare('SELECT id FROM clients WHERE id = ?').get(oldClientId)) {
+        targetClientId = oldClientId;
+      }
+      if (!targetClientId) {
+        const cName = String(rawO.client_name || 'Client').trim();
+        const cPhone = String(rawO.client_phone || '').trim();
+        const foundClient = db
+          .prepare('SELECT id FROM clients WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1')
+          .get(cName) as { id: number } | undefined;
+        if (foundClient) {
+          targetClientId = foundClient.id;
+        } else {
+          const ins = db.prepare('INSERT INTO clients (name, phone, created_at) VALUES (?, ?, ?)').run(cName, cPhone, now);
+          targetClientId = Number(ins.lastInsertRowid);
+        }
+      }
+
+      const orderDate = String(rawO.order_date || now.slice(0, 10));
+      const deliveryDate = String(rawO.delivery_date || orderDate);
+      const notes = String(rawO.notes || '');
+      const status = rawO.status === 'Completed' || rawO.status === 'Cancelled' ? rawO.status : 'Open';
+      const cancelReason = String(rawO.cancel_reason || '');
+      const reopenReason = String(rawO.reopen_reason || '');
+      const takenBy = String(rawO.taken_by || 'Workspace');
+      const createdAt = String(rawO.created_at || now);
+
+      const idFree = oldId > 0 && !db.prepare('SELECT id FROM orders WHERE id = ?').get(oldId);
+      let newOrderId: number;
+      if (idFree) {
+        db.prepare(
+          `INSERT INTO orders (id, order_number, client_id, order_date, delivery_date, notes, status, cancel_reason, reopen_reason, taken_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(oldId, orderNumber, targetClientId, orderDate, deliveryDate, notes, status, cancelReason, reopenReason, takenBy, createdAt);
+        newOrderId = oldId;
+      } else {
+        const r = db
+          .prepare(
+            `INSERT INTO orders (order_number, client_id, order_date, delivery_date, notes, status, cancel_reason, reopen_reason, taken_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(orderNumber, targetClientId, orderDate, deliveryDate, notes, status, cancelReason, reopenReason, takenBy, createdAt);
+        newOrderId = Number(r.lastInsertRowid);
+      }
+      if (oldId > 0) orderIdMap.set(oldId, newOrderId);
+    }
+
+    // 7. Order Lines
+    for (const rawOl of orderLinesArr) {
+      const oldId = Number(rawOl.id) || 0;
+      const oldOrderId = Number(rawOl.order_id) || 0;
+      const oldVarId = Number(rawOl.variation_id) || 0;
+      const targetOrderId = orderIdMap.get(oldOrderId) || oldOrderId;
+      let targetVarId = variationIdMap.get(oldVarId) || oldVarId;
+
+      if (rawOl.sku && !db.prepare('SELECT id FROM variations WHERE id = ?').get(targetVarId)) {
+        const bySku = db
+          .prepare('SELECT id FROM variations WHERE UPPER(TRIM(sku)) = ?')
+          .get(String(rawOl.sku).trim().toUpperCase()) as { id: number } | undefined;
+        if (bySku) targetVarId = bySku.id;
+      }
+
+      if (!db.prepare('SELECT id FROM orders WHERE id = ?').get(targetOrderId)) continue;
+      if (!db.prepare('SELECT id FROM variations WHERE id = ?').get(targetVarId)) continue;
+
+      const existingOl =
+        oldId > 0
+          ? (db
+              .prepare('SELECT id FROM order_lines WHERE order_id = ? AND id = ?')
+              .get(targetOrderId, oldId) as { id: number } | undefined)
+          : undefined;
+      if (existingOl) {
+        orderLineIdMap.set(oldId, existingOl.id);
+        continue;
+      }
+
+      const qtyOrdered = Math.max(1, Math.floor(Number(rawOl.qty_ordered) || 1));
+      const qtyInWo = Math.max(0, Math.floor(Number(rawOl.qty_in_wo) || 0));
+      const qtyReady = Math.max(0, Math.floor(Number(rawOl.qty_ready) || 0));
+      const qtyDelivered = Math.max(0, Math.floor(Number(rawOl.qty_delivered) || 0));
+      const qtyShortClosed = Math.max(0, Math.floor(Number(rawOl.qty_short_closed) || 0));
+      const createdAt = String(rawOl.created_at || now);
+
+      const idFree = oldId > 0 && !db.prepare('SELECT id FROM order_lines WHERE id = ?').get(oldId);
+      let newOlId: number;
+      if (idFree) {
+        db.prepare(
+          `INSERT INTO order_lines (id, order_id, variation_id, qty_ordered, qty_in_wo, qty_ready, qty_delivered, qty_short_closed, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(oldId, targetOrderId, targetVarId, qtyOrdered, qtyInWo, qtyReady, qtyDelivered, qtyShortClosed, createdAt);
+        newOlId = oldId;
+      } else {
+        const r = db
+          .prepare(
+            `INSERT INTO order_lines (order_id, variation_id, qty_ordered, qty_in_wo, qty_ready, qty_delivered, qty_short_closed, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(targetOrderId, targetVarId, qtyOrdered, qtyInWo, qtyReady, qtyDelivered, qtyShortClosed, createdAt);
+        newOlId = Number(r.lastInsertRowid);
+      }
+      if (oldId > 0) orderLineIdMap.set(oldId, newOlId);
+    }
+
+    // 8. Work Orders
+    const allowedWoStatuses = new Set(['Draft', 'Sent', 'In Progress', 'Partly Received', 'Completed', 'Cancelled']);
+    for (const rawWo of workOrdersArr) {
+      const oldId = Number(rawWo.id) || 0;
+      const woNumber = String(rawWo.wo_number || '').trim();
+      if (!woNumber) continue;
+
+      const existing = db.prepare('SELECT id FROM work_orders WHERE wo_number = ?').get(woNumber) as { id: number } | undefined;
+      if (existing) {
+        if (oldId > 0) woIdMap.set(oldId, existing.id);
+        continue;
+      }
+
+      const oldMfgId = Number(rawWo.manufacturer_id) || 0;
+      const targetMfgId =
+        mfgIdMap.get(oldMfgId) ||
+        (db.prepare('SELECT id FROM manufacturers WHERE id = ?').get(oldMfgId) ? oldMfgId : ensureFallbackMfg());
+      const expectedDate = String(rawWo.expected_date || now.slice(0, 10));
+      const sentDate = String(rawWo.sent_date || '');
+      const status = allowedWoStatuses.has(String(rawWo.status)) ? String(rawWo.status) : 'Sent';
+      const revision = Math.max(1, Math.floor(Number(rawWo.revision) || 1));
+      const notes = String(rawWo.notes || '');
+      const belowMoqReason = String(rawWo.below_moq_reason || '');
+      const createdBy = String(rawWo.created_by || 'Workspace');
+      const createdAt = String(rawWo.created_at || now);
+
+      const idFree = oldId > 0 && !db.prepare('SELECT id FROM work_orders WHERE id = ?').get(oldId);
+      let newWoId: number;
+      if (idFree) {
+        db.prepare(
+          `INSERT INTO work_orders (id, wo_number, manufacturer_id, expected_date, sent_date, status, revision, notes, below_moq_reason, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(oldId, woNumber, targetMfgId, expectedDate, sentDate, status, revision, notes, belowMoqReason, createdBy, createdAt);
+        newWoId = oldId;
+      } else {
+        const r = db
+          .prepare(
+            `INSERT INTO work_orders (wo_number, manufacturer_id, expected_date, sent_date, status, revision, notes, below_moq_reason, created_by, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(woNumber, targetMfgId, expectedDate, sentDate, status, revision, notes, belowMoqReason, createdBy, createdAt);
+        newWoId = Number(r.lastInsertRowid);
+      }
+      if (oldId > 0) woIdMap.set(oldId, newWoId);
+    }
+
+    // 9. Work Order Lines
+    for (const rawWol of woLinesArr) {
+      const oldId = Number(rawWol.id) || 0;
+      const oldWoId = Number(rawWol.wo_id) || 0;
+      const oldVarId = Number(rawWol.variation_id) || 0;
+      const targetWoId = woIdMap.get(oldWoId) || oldWoId;
+      let targetVarId = variationIdMap.get(oldVarId) || oldVarId;
+
+      if (rawWol.sku && !db.prepare('SELECT id FROM variations WHERE id = ?').get(targetVarId)) {
+        const bySku = db
+          .prepare('SELECT id FROM variations WHERE UPPER(TRIM(sku)) = ?')
+          .get(String(rawWol.sku).trim().toUpperCase()) as { id: number } | undefined;
+        if (bySku) targetVarId = bySku.id;
+      }
+      if (!db.prepare('SELECT id FROM work_orders WHERE id = ?').get(targetWoId)) continue;
+      if (!db.prepare('SELECT id FROM variations WHERE id = ?').get(targetVarId)) continue;
+
+      const existingWol =
+        oldId > 0
+          ? (db
+              .prepare('SELECT id FROM work_order_lines WHERE wo_id = ? AND id = ?')
+              .get(targetWoId, oldId) as { id: number } | undefined)
+          : undefined;
+      if (existingWol) {
+        woLineIdMap.set(oldId, existingWol.id);
+        continue;
+      }
+
+      const qtyDemand = Math.max(0, Math.floor(Number(rawWol.qty_demand) || 0));
+      const qtyFromStock = Math.max(0, Math.floor(Number(rawWol.qty_from_stock) || 0));
+      const qtyExtraMoq = Math.max(0, Math.floor(Number(rawWol.qty_extra_moq) || 0));
+      const qtyToVendor = Math.max(0, Math.floor(Number(rawWol.qty_to_vendor) || 0));
+      const qtyReceived = Math.max(0, Math.floor(Number(rawWol.qty_received) || 0));
+      const qtyAccepted = Math.max(0, Math.floor(Number(rawWol.qty_accepted) || 0));
+      const qtyRejected = Math.max(0, Math.floor(Number(rawWol.qty_rejected) || 0));
+      const qtyAwaitingQc = Math.max(0, Math.floor(Number(rawWol.qty_awaiting_qc) || 0));
+      const qtyUndistributed = Math.max(0, Math.floor(Number(rawWol.qty_undistributed) || 0));
+      const qtyShortClosed = Math.max(0, Math.floor(Number(rawWol.qty_short_closed) || 0));
+      const qtyWip = Math.max(0, Math.floor(Number(rawWol.qty_wip) || 0));
+      const wipPlanDate = String(rawWol.wip_plan_date || '');
+      const lastWipDate = String(rawWol.last_wip_date || '');
+      const wipStage = String(rawWol.wip_stage || '').slice(0, 64);
+      const notes = String(rawWol.notes || '');
+
+      const idFree = oldId > 0 && !db.prepare('SELECT id FROM work_order_lines WHERE id = ?').get(oldId);
+      let newWolId: number;
+      if (idFree) {
+        db.prepare(
+          `INSERT INTO work_order_lines (id, wo_id, variation_id, qty_demand, qty_from_stock, qty_extra_moq, qty_to_vendor, qty_received, qty_accepted, qty_rejected, qty_awaiting_qc, qty_undistributed, qty_short_closed, notes, qty_wip, wip_plan_date, last_wip_date, wip_stage)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          oldId,
+          targetWoId,
+          targetVarId,
+          qtyDemand,
+          qtyFromStock,
+          qtyExtraMoq,
+          qtyToVendor,
+          qtyReceived,
+          qtyAccepted,
+          qtyRejected,
+          qtyAwaitingQc,
+          qtyUndistributed,
+          qtyShortClosed,
+          notes,
+          qtyWip,
+          wipPlanDate,
+          lastWipDate,
+          wipStage
+        );
+        newWolId = oldId;
+      } else {
+        const r = db
+          .prepare(
+            `INSERT INTO work_order_lines (wo_id, variation_id, qty_demand, qty_from_stock, qty_extra_moq, qty_to_vendor, qty_received, qty_accepted, qty_rejected, qty_awaiting_qc, qty_undistributed, qty_short_closed, notes, qty_wip, wip_plan_date, last_wip_date, wip_stage)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            targetWoId,
+            targetVarId,
+            qtyDemand,
+            qtyFromStock,
+            qtyExtraMoq,
+            qtyToVendor,
+            qtyReceived,
+            qtyAccepted,
+            qtyRejected,
+            qtyAwaitingQc,
+            qtyUndistributed,
+            qtyShortClosed,
+            notes,
+            qtyWip,
+            wipPlanDate,
+            lastWipDate,
+            wipStage
+          );
+        newWolId = Number(r.lastInsertRowid);
+      }
+      if (oldId > 0) woLineIdMap.set(oldId, newWolId);
+    }
+
+    // 10. WO Client Links
+    for (const rawWcl of woLinksArr) {
+      const targetWoLineId = woLineIdMap.get(Number(rawWcl.wo_line_id) || 0) || Number(rawWcl.wo_line_id) || 0;
+      const targetOrderLineId = orderLineIdMap.get(Number(rawWcl.order_line_id) || 0) || Number(rawWcl.order_line_id) || 0;
+      const qtyLinked = Math.max(1, Math.floor(Number(rawWcl.qty_linked) || 0));
+      if (!targetWoLineId || !targetOrderLineId || qtyLinked <= 0) continue;
+      if (!db.prepare('SELECT id FROM work_order_lines WHERE id = ?').get(targetWoLineId)) continue;
+      if (!db.prepare('SELECT id FROM order_lines WHERE id = ?').get(targetOrderLineId)) continue;
+
+      const existsLink = db
+        .prepare('SELECT id FROM wo_client_links WHERE wo_line_id = ? AND order_line_id = ?')
+        .get(targetWoLineId, targetOrderLineId);
+      if (!existsLink) {
+        db.prepare('INSERT INTO wo_client_links (wo_line_id, order_line_id, qty_linked) VALUES (?, ?, ?)').run(
+          targetWoLineId,
+          targetOrderLineId,
+          qtyLinked
+        );
+      }
+    }
+
+    // 11. WO Receipts
+    for (const rawR of woReceiptsArr) {
+      const oldId = Number(rawR.id) || 0;
+      const targetWoId = woIdMap.get(Number(rawR.wo_id) || 0) || Number(rawR.wo_id) || 0;
+      const targetWoLineId = woLineIdMap.get(Number(rawR.wo_line_id) || 0) || Number(rawR.wo_line_id) || 0;
+      const targetVarId = variationIdMap.get(Number(rawR.variation_id) || 0) || Number(rawR.variation_id) || 0;
+      if (!db.prepare('SELECT id FROM work_orders WHERE id = ?').get(targetWoId)) continue;
+      if (!db.prepare('SELECT id FROM work_order_lines WHERE id = ?').get(targetWoLineId)) continue;
+      if (!db.prepare('SELECT id FROM variations WHERE id = ?').get(targetVarId)) continue;
+      if (oldId > 0 && db.prepare('SELECT id FROM wo_receipts WHERE id = ?').get(oldId)) continue;
+
+      const receiptDate = String(rawR.receipt_date || now.slice(0, 10));
+      const challanNo = String(rawR.challan_no || '');
+      const qtyReceived = Math.max(0, Math.floor(Number(rawR.qty_received) || 0));
+      const qtyAccepted = Math.max(0, Math.floor(Number(rawR.qty_accepted) || 0));
+      const qtyRejected = Math.max(0, Math.floor(Number(rawR.qty_rejected) || 0));
+      const rejectReason = String(rawR.reject_reason || '');
+      const qcStatus = rawR.qc_status === 'Awaiting QC' ? 'Awaiting QC' : 'Completed';
+      const receivedBy = String(rawR.received_by || 'Workspace');
+      const batchNo = String(rawR.batch_no || '');
+      const netWeight = Number(rawR.net_weight) || 0;
+      const grossWeight = Number(rawR.gross_weight) || 0;
+      const karat = String(rawR.karat || '');
+      const createdAt = String(rawR.created_at || now);
+
+      const idFree = oldId > 0 && !db.prepare('SELECT id FROM wo_receipts WHERE id = ?').get(oldId);
+      if (idFree) {
+        db.prepare(
+          `INSERT INTO wo_receipts (id, wo_id, wo_line_id, variation_id, receipt_date, challan_no, qty_received, qty_accepted, qty_rejected, reject_reason, qc_status, received_by, batch_no, net_weight, gross_weight, karat, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          oldId,
+          targetWoId,
+          targetWoLineId,
+          targetVarId,
+          receiptDate,
+          challanNo,
+          qtyReceived,
+          qtyAccepted,
+          qtyRejected,
+          rejectReason,
+          qcStatus,
+          receivedBy,
+          batchNo,
+          netWeight,
+          grossWeight,
+          karat,
+          createdAt
+        );
+      } else {
+        db.prepare(
+          `INSERT INTO wo_receipts (wo_id, wo_line_id, variation_id, receipt_date, challan_no, qty_received, qty_accepted, qty_rejected, reject_reason, qc_status, received_by, batch_no, net_weight, gross_weight, karat, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          targetWoId,
+          targetWoLineId,
+          targetVarId,
+          receiptDate,
+          challanNo,
+          qtyReceived,
+          qtyAccepted,
+          qtyRejected,
+          rejectReason,
+          qcStatus,
+          receivedBy,
+          batchNo,
+          netWeight,
+          grossWeight,
+          karat,
+          createdAt
+        );
+      }
+    }
+
+    // 12. Deliveries
+    for (const rawDel of deliveriesArr) {
+      const oldId = Number(rawDel.id) || 0;
+      const targetOrderId = orderIdMap.get(Number(rawDel.order_id) || 0) || Number(rawDel.order_id) || 0;
+      const targetOlId = orderLineIdMap.get(Number(rawDel.order_line_id) || 0) || Number(rawDel.order_line_id) || 0;
+      const targetVarId = variationIdMap.get(Number(rawDel.variation_id) || 0) || Number(rawDel.variation_id) || 0;
+      const targetClientId = clientIdMap.get(Number(rawDel.client_id) || 0) || Number(rawDel.client_id) || 0;
+      if (!db.prepare('SELECT id FROM orders WHERE id = ?').get(targetOrderId)) continue;
+      if (!db.prepare('SELECT id FROM order_lines WHERE id = ?').get(targetOlId)) continue;
+      if (!db.prepare('SELECT id FROM variations WHERE id = ?').get(targetVarId)) continue;
+      if (!db.prepare('SELECT id FROM clients WHERE id = ?').get(targetClientId)) continue;
+      if (oldId > 0 && db.prepare('SELECT id FROM deliveries WHERE id = ?').get(oldId)) continue;
+
+      const idFree = oldId > 0 && !db.prepare('SELECT id FROM deliveries WHERE id = ?').get(oldId);
+      const qty = Math.max(1, Math.floor(Number(rawDel.qty) || 1));
+      if (idFree) {
+        db.prepare(
+          `INSERT INTO deliveries (id, delivery_note_no, order_id, order_line_id, variation_id, client_id, qty, delivery_date, courier_note, delivered_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          oldId,
+          String(rawDel.delivery_note_no || ''),
+          targetOrderId,
+          targetOlId,
+          targetVarId,
+          targetClientId,
+          qty,
+          String(rawDel.delivery_date || now.slice(0, 10)),
+          String(rawDel.courier_note || ''),
+          String(rawDel.delivered_by || 'Workspace'),
+          String(rawDel.created_at || now)
+        );
+      } else {
+        db.prepare(
+          `INSERT INTO deliveries (delivery_note_no, order_id, order_line_id, variation_id, client_id, qty, delivery_date, courier_note, delivered_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          String(rawDel.delivery_note_no || ''),
+          targetOrderId,
+          targetOlId,
+          targetVarId,
+          targetClientId,
+          qty,
+          String(rawDel.delivery_date || now.slice(0, 10)),
+          String(rawDel.courier_note || ''),
+          String(rawDel.delivered_by || 'Workspace'),
+          String(rawDel.created_at || now)
+        );
+      }
+    }
+
+    resetSqliteSequences();
+    return { hydrated: true };
+  });
+
+  if (outcome.hydrated) {
+    checkpointAndSnapshot();
+  }
+  return { ...outcome, counts: getWorkspaceCounts() };
 }
 
 export function seedInitialData() {
@@ -355,262 +1106,116 @@ export function seedInitialData() {
   }
 
   const designCount = (db.prepare('SELECT COUNT(*) as cnt FROM designs').get() as { cnt: number }).cnt;
-  if (designCount > 0) return;
+  if (designCount === 0) {
+    const nowIso = new Date().toISOString();
 
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = addDaysIso(today, -1);
-  const threeDaysAgo = addDaysIso(today, -3);
-  const fiveDaysAgo = addDaysIso(today, -5);
-  const tenDaysAgo = addDaysIso(today, -10);
-  const nowIso = new Date().toISOString();
+    runInTransaction(() => {
+      // Manufacturers
+      const insertMfg = db.prepare(
+        'INSERT INTO manufacturers (name, lead_days, moq_per_design, active) VALUES (?, ?, ?, 1)'
+      );
+      insertMfg.run('Own Factory', 7, 1);
+      insertMfg.run('Vendor 1', 10, 25);
+      insertMfg.run('Vendor 2', 12, 15);
 
-  runInTransaction(() => {
-    // Manufacturers
-    const insertMfg = db.prepare(
-      'INSERT INTO manufacturers (name, lead_days, moq_per_design, active) VALUES (?, ?, ?, 1)'
-    );
-    const mfgOwn = Number(insertMfg.run('Own Factory', 7, 1).lastInsertRowid);
-    const mfgV1 = Number(insertMfg.run('Vendor 1', 10, 25).lastInsertRowid);
-    const mfgV2 = Number(insertMfg.run('Vendor 2', 12, 15).lastInsertRowid);
+      // Designs with generated catalog photos
+      const insertDesign = db.prepare(
+        `INSERT INTO designs (design_code, name, category, description, status, photos_json, created_at)
+         VALUES (?, ?, ?, ?, 'Active', ?, ?)`
+      );
+      const dLP = Number(
+        insertDesign.run(
+          'LP101',
+          'Laxmi Pendant',
+          'Pendant',
+          'Traditional temple-crafted Laxmi motif pendant with fine granulation border.',
+          JSON.stringify(['/src/assets/images/laxmi_pendant_gold_1795769476788.jpg']),
+          nowIso
+        ).lastInsertRowid
+      );
+      const dNK = Number(
+        insertDesign.run(
+          'NK220',
+          'Lotus Necklace',
+          'Necklace',
+          'Delicate handcrafted lotus centerpiece necklace on polished link chain.',
+          JSON.stringify(['/src/assets/images/lotus_necklace_gold_1795769476454.jpg']),
+          nowIso
+        ).lastInsertRowid
+      );
+      const dRG = Number(
+        insertDesign.run(
+          'RG305',
+          'Kundan Solitaire Ring',
+          'Ring',
+          'Bezel-set teardrop Kundan ring with hand-engraved shank.',
+          JSON.stringify(['/src/assets/images/kundan_solitaire_ring_1795769478374.jpg']),
+          nowIso
+        ).lastInsertRowid
+      );
+      const dER = Number(
+        insertDesign.run(
+          'ER412',
+          'Peacock Jhumka Earrings',
+          'Earring',
+          'Traditional peacock top stud with filigree bell drop and pearl ghungroo.',
+          JSON.stringify(['/src/assets/images/peacock_jhumka_earrings_1795769479919.jpg']),
+          nowIso
+        ).lastInsertRowid
+      );
+      const dBG = Number(
+        insertDesign.run(
+          'BG508',
+          'Royal Filigree Bangle',
+          'Bangle',
+          'Hinged oval filigree kada bangle with floral rosette accent.',
+          JSON.stringify(['/src/assets/images/royal_filigree_bangle_1795769479062.jpg']),
+          nowIso
+        ).lastInsertRowid
+      );
 
-    // Designs with generated catalog photos
-    const insertDesign = db.prepare(
-      `INSERT INTO designs (design_code, name, category, description, status, photos_json, created_at)
-       VALUES (?, ?, ?, ?, 'Active', ?, ?)`
-    );
-    const dLP = Number(
-      insertDesign.run(
-        'LP101',
-        'Laxmi Pendant',
-        'Pendant',
-        'Traditional temple-crafted Laxmi motif pendant with fine granulation border.',
-        JSON.stringify(['/src/assets/images/laxmi_pendant_gold_1795769476788.jpg']),
-        nowIso
-      ).lastInsertRowid
-    );
-    const dNK = Number(
-      insertDesign.run(
-        'NK220',
-        'Lotus Necklace',
-        'Necklace',
-        'Delicate handcrafted lotus centerpiece necklace on polished link chain.',
-        JSON.stringify(['/src/assets/images/lotus_necklace_gold_1795769476454.jpg']),
-        nowIso
-      ).lastInsertRowid
-    );
-    const dRG = Number(
-      insertDesign.run(
-        'RG305',
-        'Kundan Solitaire Ring',
-        'Ring',
-        'Bezel-set teardrop Kundan ring with hand-engraved shank.',
-        JSON.stringify(['/src/assets/images/kundan_solitaire_ring_1795769478374.jpg']),
-        nowIso
-      ).lastInsertRowid
-    );
-    const dER = Number(
-      insertDesign.run(
-        'ER412',
-        'Peacock Jhumka Earrings',
-        'Earring',
-        'Traditional peacock top stud with filigree bell drop and pearl ghungroo.',
-        JSON.stringify(['/src/assets/images/peacock_jhumka_earrings_1795769479919.jpg']),
-        nowIso
-      ).lastInsertRowid
-    );
-    const dBG = Number(
-      insertDesign.run(
-        'BG508',
-        'Royal Filigree Bangle',
-        'Bangle',
-        'Hinged oval filigree kada bangle with floral rosette accent.',
-        JSON.stringify(['/src/assets/images/royal_filigree_bangle_1795769479062.jpg']),
-        nowIso
-      ).lastInsertRowid
-    );
+      // Variations (clean zero stock)
+      const insertVar = db.prepare(
+        `INSERT INTO variations (design_id, sku, finish, size, karat, approx_weight, photo_url, on_hand, reserved, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`
+      );
 
-    // Variations
-    const insertVar = db.prepare(
-      `INSERT INTO variations (design_id, sku, finish, size, karat, approx_weight, photo_url, on_hand, reserved, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    );
+      insertVar.run(dLP, 'LP101-YG-STD', 'Yellow', 'STD', '', 8.4, '', nowIso);
+      insertVar.run(dLP, 'LP101-RG-STD', 'Rose', 'STD', '', 8.4, '', nowIso);
+      insertVar.run(dLP, 'LP101-WG-STD', 'White', 'STD', '', 8.6, '', nowIso);
 
-    const vLP_Y = Number(insertVar.run(dLP, 'LP101-YG-STD', 'Yellow', 'STD', '', 8.4, '', 0, 0, nowIso).lastInsertRowid);
-    const vLP_R = Number(insertVar.run(dLP, 'LP101-RG-STD', 'Rose', 'STD', '', 8.4, '', 4, 0, nowIso).lastInsertRowid);
-    const vLP_W = Number(insertVar.run(dLP, 'LP101-WG-STD', 'White', 'STD', '', 8.6, '', 2, 0, nowIso).lastInsertRowid);
+      insertVar.run(dNK, 'NK220-YG-STD', 'Yellow', 'STD', '', 16.5, '', nowIso);
+      insertVar.run(dNK, 'NK220-RG-STD', 'Rose', 'STD', '', 16.5, '', nowIso);
 
-    const vNK_Y = Number(insertVar.run(dNK, 'NK220-YG-STD', 'Yellow', 'STD', '', 16.5, '', 0, 0, nowIso).lastInsertRowid);
-    const vNK_R = Number(insertVar.run(dNK, 'NK220-RG-STD', 'Rose', 'STD', '', 16.5, '', 3, 0, nowIso).lastInsertRowid);
+      insertVar.run(dRG, 'RG305-YG-14', 'Yellow', '14', '', 4.8, '', nowIso);
+      insertVar.run(dRG, 'RG305-RG-16', 'Rose', '16', '', 5.1, '', nowIso);
 
-    const vRG_Y14 = Number(insertVar.run(dRG, 'RG305-YG-14', 'Yellow', '14', '', 4.8, '', 12, 7, nowIso).lastInsertRowid);
-    const vRG_R16 = Number(insertVar.run(dRG, 'RG305-RG-16', 'Rose', '16', '', 5.1, '', 6, 0, nowIso).lastInsertRowid);
+      insertVar.run(dER, 'ER412-YG-STD', 'Yellow', 'STD', '', 11.2, '', nowIso);
+      insertVar.run(dER, 'ER412-RG-STD', 'Rose', 'STD', '', 11.2, '', nowIso);
 
-    const vER_Y = Number(insertVar.run(dER, 'ER412-YG-STD', 'Yellow', 'STD', '', 11.2, '', 8, 6, nowIso).lastInsertRowid);
-    const vER_R = Number(insertVar.run(dER, 'ER412-RG-STD', 'Rose', 'STD', '', 11.2, '', 0, 0, nowIso).lastInsertRowid);
+      insertVar.run(dBG, 'BG508-YG-2.4', 'Yellow', '2.4', '', 24.0, '', nowIso);
+      insertVar.run(dBG, 'BG508-WG-2.6', 'White', '2.6', '', 25.2, '', nowIso);
 
-    const vBG_Y24 = Number(insertVar.run(dBG, 'BG508-YG-2.4', 'Yellow', '2.4', '', 24.0, '', 5, 0, nowIso).lastInsertRowid);
-    const vBG_W26 = Number(insertVar.run(dBG, 'BG508-WG-2.6', 'White', '2.6', '', 25.2, '', 1, 0, nowIso).lastInsertRowid);
+      // Clients
+      const insertClient = db.prepare('INSERT INTO clients (name, phone, created_at) VALUES (?, ?, ?)');
+      insertClient.run('Ravi Jewellers', '+91 98201 44110', nowIso);
+      insertClient.run('Mehta and Sons', '+91 98204 77231', nowIso);
+      insertClient.run('Sharma Gems', '+91 98112 30985', nowIso);
+      insertClient.run('Patel Ornaments', '+91 98795 11209', nowIso);
+    });
+  }
 
-    // Demand remark example from Page 2
-    db.prepare('INSERT INTO demand_remarks (design_id, remark, updated_at) VALUES (?, ?, ?)').run(
-      dLP,
-      'Rose finish urgent',
-      nowIso
-    );
-
-    // Clients
-    const insertClient = db.prepare('INSERT INTO clients (name, phone, created_at) VALUES (?, ?, ?)');
-    const cRavi = Number(insertClient.run('Ravi Jewellers', '+91 98201 44110', nowIso).lastInsertRowid);
-    const cMehta = Number(insertClient.run('Mehta and Sons', '+91 98204 77231', nowIso).lastInsertRowid);
-    const cSharma = Number(insertClient.run('Sharma Gems', '+91 98112 30985', nowIso).lastInsertRowid);
-    const cKalyan = Number(insertClient.run('Patel Ornaments', '+91 98795 11209', nowIso).lastInsertRowid);
-
-    const insertOrder = db.prepare(
-      `INSERT INTO orders (order_number, client_id, order_date, delivery_date, notes, status, taken_by, created_at)
-       VALUES (?, ?, ?, ?, ?, 'Open', ?, ?)`
-    );
-    const insertLine = db.prepare(
-      `INSERT INTO order_lines (order_id, variation_id, qty_ordered, qty_in_wo, qty_ready, qty_delivered, qty_short_closed, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
-    );
-
-    // Today's Unassigned Orders matching PDF Page 2 & 3 example (LP101: 23 Yellow + 10 Rose = 33, NK220: 12 = 45 total unassigned!)
-    const o101 = Number(
-      insertOrder.run(
-        'ORD-000101',
-        cRavi,
-        today,
-        addDaysIso(today, 14),
-        'WhatsApp: Please book 15 pcs LP101 Yellow and 6 pcs NK220 Yellow.',
-        'salesman',
-        nowIso
-      ).lastInsertRowid
-    );
-    insertLine.run(o101, vLP_Y, 15, 0, 0, 0, nowIso);
-    insertLine.run(o101, vNK_Y, 6, 0, 0, 0, nowIso);
-
-    const o102 = Number(
-      insertOrder.run(
-        'ORD-000102',
-        cMehta,
-        today,
-        addDaysIso(today, 15),
-        'WhatsApp: 8 pcs LP101 Yellow + 6 pcs LP101 Rose STD.',
-        'salesman',
-        nowIso
-      ).lastInsertRowid
-    );
-    insertLine.run(o102, vLP_Y, 8, 0, 0, 0, nowIso);
-    insertLine.run(o102, vLP_R, 6, 0, 0, 0, nowIso);
-
-    const o103 = Number(
-      insertOrder.run(
-        'ORD-000103',
-        cSharma,
-        today,
-        addDaysIso(today, 15),
-        'WhatsApp: 4 pcs LP101 Rose and 6 pcs NK220 Yellow.',
-        'salesman',
-        nowIso
-      ).lastInsertRowid
-    );
-    insertLine.run(o103, vLP_R, 4, 0, 0, 0, nowIso);
-    insertLine.run(o103, vNK_Y, 6, 0, 0, 0, nowIso);
-
-    // Older Unassigned Order (>2 days old -> triggers Needs Attention!)
-    const o104 = Number(
-      insertOrder.run(
-        'ORD-000104',
-        cKalyan,
-        threeDaysAgo,
-        addDaysIso(today, 12),
-        'WhatsApp: Need 5 pcs Royal Filigree Bangle 2.4 Yellow.',
-        'salesman',
-        nowIso
-      ).lastInsertRowid
-    );
-    insertLine.run(o104, vBG_Y24, 5, 0, 0, 0, nowIso);
-
-    // Orders already With Manufacturer / Partly Ready / Ready to Deliver (matching Page 4 & 5 & 6)
-    const o105 = Number(
-      insertOrder.run(
-        'ORD-000105',
-        cRavi,
-        tenDaysAgo,
-        addDaysIso(today, 5),
-        'WhatsApp: 10 pcs Peacock Jhumka Yellow + 7 pcs Kundan Ring 14 Yellow.',
-        'salesman',
-        nowIso
-      ).lastInsertRowid
-    );
-    const l105_er = Number(insertLine.run(o105, vER_Y, 10, 4, 6, 0, nowIso).lastInsertRowid);
-    insertLine.run(o105, vRG_Y14, 7, 0, 7, 0, nowIso); // Ready to deliver (7 pcs)!
-
-    const o106 = Number(
-      insertOrder.run(
-        'ORD-000106',
-        cMehta,
-        fiveDaysAgo,
-        yesterday, // Late client order!
-        'WhatsApp: Urgent 20 pcs Peacock Jhumka Rose.',
-        'salesman',
-        nowIso
-      ).lastInsertRowid
-    );
-    const l106_er = Number(insertLine.run(o106, vER_R, 20, 20, 0, 0, nowIso).lastInsertRowid);
-
-    // Work Orders matching Page 4 & Page 6
-    const insertWO = db.prepare(
-      `INSERT INTO work_orders (wo_number, manufacturer_id, expected_date, sent_date, status, revision, notes, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?, 'admin', ?)`
-    );
-    const insertWOLine = db.prepare(
-      `INSERT INTO work_order_lines (wo_id, variation_id, qty_demand, qty_from_stock, qty_extra_moq, qty_to_vendor, qty_received, qty_accepted, qty_rejected, qty_awaiting_qc, qty_undistributed, qty_short_closed, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)`
-    );
-    const insertLink = db.prepare('INSERT INTO wo_client_links (wo_line_id, order_line_id, qty_linked) VALUES (?, ?, ?)');
-
-    // WO-000001: Partly Received (Own Factory)
-    const wo1 = Number(
-      insertWO.run('WO-000001', mfgOwn, addDaysIso(today, 3), fiveDaysAgo, 'Partly Received', 'Priority temple polish', nowIso).lastInsertRowid
-    );
-    const wl1 = Number(insertWOLine.run(wo1, vER_Y, 10, 0, 0, 10, 6, 6, 0, 'Check ghungroo soldering').lastInsertRowid);
-    insertLink.run(wl1, l105_er, 10);
-
-    // WO-000002: Late Work Order (Vendor 2)
-    const wo2 = Number(
-      insertWO.run('WO-000002', mfgV2, addDaysIso(today, -5), tenDaysAgo, 'In Progress', 'Rose gold plating batch', nowIso).lastInsertRowid
-    );
-    const wl2 = Number(insertWOLine.run(wo2, vER_R, 20, 0, 0, 20, 0, 0, 0, 'Standard rose finish').lastInsertRowid);
-    insertLink.run(wl2, l106_er, 20);
-
-    // WO-000003: Draft not sent (Vendor 1)
-    const o107 = Number(
-      insertOrder.run(
-        'ORD-000107',
-        cSharma,
-        yesterday,
-        addDaysIso(today, 14),
-        'WhatsApp: 15 pcs Kundan Ring 16 Rose.',
-        'salesman',
-        nowIso
-      ).lastInsertRowid
-    );
-    const l107_rg = Number(insertLine.run(o107, vRG_R16, 15, 15, 0, 0, nowIso).lastInsertRowid);
-    const wo3 = Number(
-      insertWO.run('WO-000003', mfgV1, addDaysIso(today, 10), '', 'Draft', 'Confirm size 16 gauge', nowIso).lastInsertRowid
-    );
-    const wl3 = Number(insertWOLine.run(wo3, vRG_R16, 15, 0, 10, 25, 0, 0, 0, '').lastInsertRowid);
-    insertLink.run(wl3, l107_rg, 15);
-
-    // Seed one receipt for WO-000001
-    db.prepare(
-      `INSERT INTO wo_receipts (wo_id, wo_line_id, variation_id, receipt_date, challan_no, qty_received, qty_accepted, qty_rejected, reject_reason, qc_status, received_by, created_at)
-       VALUES (?, ?, ?, ?, 'CH-408', 6, 6, 0, '', 'Completed', 'salesman', ?)`
-    ).run(wo1, wl1, vER_Y, yesterday, nowIso);
-
-    logActivity('admin', 'admin', 'System Initialized', 'System', 'Gosi Jewels', 'Initial catalog, orders, and work orders seeded.');
-  });
+  // Auto-restore persisted workspace snapshot if operational tables are empty on boot
+  try {
+    const counts = getWorkspaceCounts();
+    if (counts.orders === 0 && counts.workOrders === 0 && counts.deliveries === 0 && fs.existsSync(LATEST_SNAPSHOT_FILE)) {
+      const raw = fs.readFileSync(LATEST_SNAPSHOT_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<WorkspaceSnapshot>;
+      hydrateDatabaseFromSnapshot(parsed, { mode: 'if_empty' });
+    }
+  } catch {
+    // Non-fatal auto-restore guard
+  }
 }
 
 export function performDailyBackupSnapshot(): string {
@@ -630,6 +1235,7 @@ export function performDailyBackupSnapshot(): string {
     order_lines: db.prepare('SELECT * FROM order_lines').all(),
     work_orders: db.prepare('SELECT * FROM work_orders').all(),
     work_order_lines: db.prepare('SELECT * FROM work_order_lines').all(),
+    wo_client_links: db.prepare('SELECT * FROM wo_client_links').all(),
     wo_receipts: db.prepare('SELECT * FROM wo_receipts').all(),
     deliveries: db.prepare('SELECT * FROM deliveries').all(),
     manufacturers: db.prepare('SELECT * FROM manufacturers').all(),
